@@ -1,0 +1,86 @@
+<view class="chat-page">
+  <scroll-view class="msg-list" scroll-y scroll-into-view="{{'msg-' + lastId}}" scroll-with-animation>
+    <view
+      wx:for="{{messages}}"
+      wx:key="id"
+      id="msg-{{item.id}}"
+      class="msg-row {{item.senderId === myId ? 'self' : ''}}"
+    >
+      <view wx:if="{{item.type === 'TEXT'}}" class="bubble text">{{item.content}}</view>
+      <image
+        wx:elif="{{item.type === 'IMAGE'}}"
+        class="bubble image"
+        src="{{item.content}}"
+        mode="widthFix"
+        data-url="{{item.content}}"
+        bindtap="previewImage"
+      />
+      <view wx:elif="{{item.type === 'VIDEO'}}" class="bubble media">[视频]</view>
+      <view wx:elif="{{item.type === 'FILE'}}" class="bubble media">[文件]</view>
+      <view
+        wx:elif="{{item.type === 'ORDER_CARD'}}"
+        class="bubble card task-card"
+        data-ref-task-id="{{item.refTaskId}}"
+        bindtap="tapCard"
+      >
+        <view class="card-title">{{item.cardTitle}}</view>
+        <view class="card-status">{{item.cardStatus}}</view>
+      </view>
+    </view>
+  </scroll-view>
+
+  <view class="input-bar">
+    <view class="btn-img" bindtap="chooseImage">＋</view>
+    <view class="btn-at" bindtap="tapAt">@</view>
+    <input
+      class="input"
+      value="{{inputValue}}"
+      placeholder="输入消息…"
+      confirm-type="send"
+      bindinput="onInput"
+      bindconfirm="sendText"
+    />
+    <button class="btn-send" disabled="{{sending}}" bindtap="sendText">发送</button>
+  </view>
+
+  <!-- @面板 -->
+  <view wx:if="{{panelVisible}}" class="panel-mask" bindtap="closePanel">
+    <view class="panel" catchtap="noop">
+      <view class="panel-head">
+        <text class="panel-title">@ 工单操作</text>
+        <text class="panel-close" bindtap="closePanel">×</text>
+      </view>
+      <view wx:if="{{panelLoading}}" class="panel-tip">加载中…</view>
+      <block wx:else>
+        <!-- 待办（置顶） -->
+        <view wx:if="{{panel.todos.length > 0}}" class="panel-section">
+          <view class="panel-section-title">待办</view>
+          <view
+            wx:for="{{panel.todos}}"
+            wx:key="taskId"
+            class="panel-item todo"
+            data-task-id="{{item.taskId}}"
+            bindtap="tapTodo"
+          >
+            <text class="panel-item-main">[{{typeLabel(item.taskType)}}] {{item.taskName}}</text>
+            <text class="panel-item-sub">{{item.role}}</text>
+          </view>
+        </view>
+        <!-- 发起操作 -->
+        <view class="panel-section">
+          <view class="panel-section-title">发起</view>
+          <view
+            wx:for="{{panel.actions}}"
+            wx:key="taskType"
+            class="panel-item"
+            data-type="{{item.taskType}}"
+            bindtap="tapAction"
+          >
+            <text class="panel-item-main">{{item.label}}</text>
+          </view>
+          <view wx:if="{{panel.actions.length === 0}}" class="panel-tip">当前角色无可发起操作</view>
+        </view>
+      </block>
+    </view>
+  </view>
+</view>

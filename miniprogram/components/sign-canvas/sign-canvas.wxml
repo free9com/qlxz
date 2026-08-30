@@ -1,0 +1,22 @@
+<view wx:if="{{visible}}" class="sign-mask">
+  <view class="sign-box">
+    <view class="sign-head">
+      <text class="sign-title">手写签名</text>
+      <text class="sign-close" bindtap="doClose">×</text>
+    </view>
+    <canvas
+      id="signCanvas"
+      canvas-id="signCanvas"
+      class="sign-canvas"
+      style="width:100%;height:300rpx;"
+      disable-scroll="{{true}}"
+      bindtouchstart="onTouchStart"
+      bindtouchmove="onTouchMove"
+      bindtouchend="onTouchEnd"
+    />
+    <view class="sign-actions">
+      <button class="sign-btn clear" bindtap="doClear">清除</button>
+      <button class="sign-btn confirm" bindtap="doConfirm">确定</button>
+    </view>
+  </view>
+</view>

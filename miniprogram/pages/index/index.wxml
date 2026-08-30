@@ -1,0 +1,26 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="tip">加载中…</view>
+  <view wx:elif="{{error}}" class="tip error">{{error}}</view>
+  <view wx:elif="{{groups.length === 0}}" class="tip">暂无群聊</view>
+
+  <view
+    wx:for="{{groups}}"
+    wx:key="groupId"
+    class="group-item"
+    data-id="{{item.groupId}}"
+    data-name="{{item.name}}"
+    bindtap="openChat"
+  >
+    <view class="group-avatar">{{item.name[0] || '群'}}</view>
+    <view class="group-body">
+      <view class="group-row">
+        <text class="group-name">{{item.name}}</text>
+        <text class="group-time">{{item.lastMessage ? item.lastMessage.createdAt : ''}}</text>
+      </view>
+      <view class="group-row">
+        <text class="group-preview">{{item.preview}}</text>
+        <text wx:if="{{item.unread > 0}}" class="unread-dot">{{item.unread}}</text>
+      </view>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,45 @@
+# ---- dependencies ----
+node_modules/
+
+# ---- build outputs ----
+dist/
+build/
+coverage/
+.output/
+out/
+*.tsbuildinfo
+
+# ---- env / secrets ----
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ---- logs ----
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ---- editor / OS ----
+.idea/
+.vscode/
+*.suo
+*.user
+Thumbs.db
+.DS_Store
+
+# ---- wechat miniprogram generated ----
+miniprogram_npm/
+
+# ---- tool generated ----
+.playwright-cli/
+.codebuddy/
+
+# ---- runtime uploads / user data ----
+server/storage/
+
+# ---- font binaries (large; place manually or via LFS) ----
+server/assets/fonts/*.ttf
+server/assets/fonts/*.ttc

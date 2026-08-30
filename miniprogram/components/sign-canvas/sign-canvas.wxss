@@ -1,0 +1,54 @@
+.sign-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sign-box {
+  width: 90%;
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  box-sizing: border-box;
+}
+.sign-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+.sign-title {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+.sign-close {
+  font-size: 40rpx;
+  color: #8a8f99;
+  padding: 0 8rpx;
+}
+.sign-canvas {
+  border: 1rpx solid #d1d5db;
+  border-radius: 8rpx;
+  background: #fff;
+}
+.sign-actions {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 20rpx;
+}
+.sign-btn {
+  flex: 1;
+  font-size: 28rpx;
+  border-radius: 10rpx;
+}
+.sign-btn.clear {
+  background: #f0f2f5;
+  color: #4b5563;
+}
+.sign-btn.confirm {
+  background: #3b82f6;
+  color: #fff;
+}

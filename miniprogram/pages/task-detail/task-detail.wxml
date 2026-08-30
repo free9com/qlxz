@@ -1,0 +1,93 @@
+<view class="detail-page">
+  <view wx:if="{{loading}}" class="tip">加载中…</view>
+
+  <block wx:elif="{{detail}}">
+    <!-- 头部 -->
+    <view class="head">
+      <view class="head-type">{{detail._typeLabel}}</view>
+      <view class="head-status">{{detail._statusLabel}}</view>
+    </view>
+
+    <!-- 基本信息 -->
+    <view class="card">
+      <view class="card-title">基本信息</view>
+      <view class="kv"><text class="k">编号</text><text class="v">{{detail.task.orderNo || '—'}}</text></view>
+      <view class="kv"><text class="k">任务名称</text><text class="v">{{detail.task.taskName}}</text></view>
+      <view class="kv" wx:if="{{detail.task.taskCategory}}"><text class="k">任务类别</text><text class="v">{{detail.task.taskCategory}}</text></view>
+      <view class="kv" wx:if="{{detail.task.contractNo}}"><text class="k">合同编号</text><text class="v">{{detail.task.contractNo}}</text></view>
+      <view class="kv" wx:if="{{detail.task.amountEstimate != null}}"><text class="k">费用估算</text><text class="v">{{detail.task.amountEstimate}} 元</text></view>
+      <view class="kv" wx:if="{{detail.task.taskContent}}"><text class="k">内容</text><text class="v">{{detail.task.taskContent}}</text></view>
+      <view class="kv" wx:if="{{detail.task.acceptanceOpinion}}"><text class="k">验收意见</text><text class="v">{{detail.task.acceptanceOpinion}}</text></view>
+    </view>
+
+    <!-- 审批链（单据①） -->
+    <view wx:if="{{detail.task.type === 1}}" class="card">
+      <view class="card-title">审批链</view>
+      <view wx:for="{{detail._steps}}" wx:key="id" class="step-row">
+        <view class="step-role">{{item.roleLabel}}</view>
+        <view class="step-action {{item.action}}">{{item.actionLabel}}</view>
+      </view>
+    </view>
+
+    <!-- 签名（单据②③④） -->
+    <view wx:if="{{detail.task.type !== 1}}" class="card">
+      <view class="card-title">签署</view>
+      <view wx:for="{{detail._signatures}}" wx:key="id" class="step-row">
+        <view class="step-role">{{item.roleLabel}}</view>
+        <view class="step-action">已签 {{item.signedAt}}</view>
+      </view>
+    </view>
+
+    <!-- 单据③ 分段编辑 -->
+    <view wx:if="{{detail.task.type === 3}}" class="card">
+      <view class="card-title">实际工作内容（多人分段）</view>
+      <view wx:for="{{detail._segments}}" wx:key="id" class="segment">
+        <view class="segment-head">
+          <text class="segment-author">作者 #{{item.authorId}}</text>
+          <text wx:if="{{item.isMine}}" class="segment-mine">我的</text>
+        </view>
+        <text class="segment-content">{{item.content}}</text>
+      </view>
+      <view wx:if="{{canEditSegment}}" class="segment-edit">
+        <textarea class="seg-textarea" value="{{segDraft}}" placeholder="填写我的段落…" bindinput="onSegInput" />
+        <button class="seg-save" bindtap="saveSegment">保存我的段落</button>
+      </view>
+    </view>
+
+    <!-- 附件 -->
+    <view class="card">
+      <view class="card-title">附件</view>
+      <view wx:if="{{detail.attachments.length === 0}}" class="muted">暂无附件</view>
+      <view wx:for="{{detail.attachments}}" wx:key="id" class="attach-row">
+        [{{item.kind}}] {{item.key}}{{item.watermarked ? '（已水印）' : ''}}
+      </view>
+      <button class="mini-btn" bindtap="chooseAttachment">上传图片/录像取证</button>
+    </view>
+
+    <!-- 操作按钮 -->
+    <view class="actions">
+      <button wx:if="{{canSubmit}}" class="act-btn primary" bindtap="submit">提交</button>
+      <button wx:if="{{canWithdraw}}" class="act-btn" bindtap="withdraw">撤回</button>
+      <button wx:if="{{canApprove}}" class="act-btn primary" bindtap="openApprove">审批</button>
+      <block wx:for="{{canSign}}" wx:key="*this">
+        <button class="act-btn primary" data-role="{{item}}" bindtap="openSign">签署（{{item}}）</button>
+      </block>
+      <button wx:if="{{canComplete}}" class="act-btn" bindtap="complete">完成签署</button>
+    </view>
+  </block>
+
+  <!-- 审批弹层 -->
+  <view wx:if="{{approveVisible}}" class="mask" bindtap="closeApprove">
+    <view class="modal" catchtap="noop">
+      <view class="modal-title">审批意见</view>
+      <textarea class="modal-textarea" value="{{approveComment}}" placeholder="请输入意见（可选）" bindinput="onApproveComment" />
+      <view class="modal-actions">
+        <button class="act-btn" data-approve="false" bindtap="doApprove">驳回</button>
+        <button class="act-btn primary" data-approve="true" bindtap="doApprove">通过</button>
+      </view>
+    </view>
+  </view>
+
+  <!-- 签名组件 -->
+  <sign-canvas visible="{{signVisible}}" bind:signsubmit="onSignSubmit" bind:close="closeSign" />
+</view>

@@ -1,0 +1,33 @@
+page {
+  background: #f5f6fa;
+  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica,
+    sans-serif;
+  color: #1f2329;
+  font-size: 28rpx;
+}
+
+/* 通用按钮 */
+.btn-primary {
+  background: #3b82f6;
+  color: #fff;
+  border-radius: 12rpx;
+  font-size: 30rpx;
+}
+.btn-primary[disabled] {
+  background: #a0c4ff;
+}
+
+/* 未读红点 */
+.unread-dot {
+  display: inline-block;
+  min-width: 36rpx;
+  height: 36rpx;
+  line-height: 36rpx;
+  padding: 0 8rpx;
+  border-radius: 18rpx;
+  background: #ef4444;
+  color: #fff;
+  font-size: 22rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
