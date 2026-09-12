@@ -8,6 +8,7 @@ import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Role } from '../domain/role.entity';
 import { UserRole } from '../domain/user-role.entity';
+import { FlowInstance } from '../flow/flow-instance.entity';
 import { FlowTask } from '../flow/flow-task.entity';
 import { Project } from '../domain/project.entity';
 import { Contract } from '../domain/contract.entity';
@@ -34,6 +35,8 @@ import { ScheduleController } from './schedule.controller';
       ChatGroup,
       // 超时催办与每日摘要的载体（T10-10 由 approval_steps 迁入）。
       FlowTask,
+      // 催办按角色解析收件人时，要把待办反查回业务单据拿到工作群。
+      FlowInstance,
       // 开工前提醒：按群成员 + 角色筛选接收人。
       GroupMember,
       Role,

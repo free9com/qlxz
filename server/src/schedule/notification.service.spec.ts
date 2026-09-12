@@ -4,7 +4,7 @@ import {
   NotificationService,
   UPCOMING_NOTIFY_ROLES,
 } from './notification.service';
-import { FlowStatus } from '../flow/flow-instance.entity';
+import { FlowInstance, FlowStatus } from '../flow/flow-instance.entity';
 import { FlowTask } from '../flow/flow-task.entity';
 import {
   ScheduledTaskReminder,
@@ -40,6 +40,7 @@ describe('NotificationService', () => {
   let service: NotificationService;
 
   const flowTasks = new Map<number, FlowTask>();
+  const flowInstances = new Map<number, FlowInstance>();
   const orders = new Map<number, Task>();
   const reminders = new Map<number, ScheduledTaskReminder>();
   const members = new Map<number, GroupMember>();
@@ -58,6 +59,12 @@ describe('NotificationService', () => {
       flowTasks.set(t.id, t);
       return t;
     }),
+  };
+  /** 流程实例：催办据此把待办反查回业务单据，再拿到工作群。 */
+  const flowInstancesRepo = {
+    findOne: jest.fn(async (opts: { where: { id: number } }) =>
+      flowInstances.get(opts.where.id) ?? null,
+    ),
   };
   const tasksRepo = {
     find: jest.fn(async (opts: { where: Record<string, unknown> }) =>
@@ -104,6 +111,7 @@ describe('NotificationService', () => {
 
   beforeEach(async () => {
     flowTasks.clear();
+    flowInstances.clear();
     orders.clear();
     reminders.clear();
     members.clear();
@@ -116,6 +124,7 @@ describe('NotificationService', () => {
       providers: [
         NotificationService,
         { provide: getRepositoryToken(FlowTask), useValue: flowTasksRepo },
+        { provide: getRepositoryToken(FlowInstance), useValue: flowInstancesRepo },
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
         { provide: getRepositoryToken(ScheduledTaskReminder), useValue: remindersRepo },
         { provide: getRepositoryToken(GroupMember), useValue: membersRepo },
@@ -127,6 +136,11 @@ describe('NotificationService', () => {
 
     service = moduleRef.get(NotificationService);
   });
+
+  /** 一条流程实例（`businessId` 形如 `task:<id>`，催办据此反查所属工作群）。 */
+  function seedInstance(id: number, businessId: string): void {
+    flowInstances.set(id, { id, businessId } as unknown as FlowInstance);
+  }
 
   /** 一条引擎待办（默认：刚生成、归属用户 10、未催办过）。 */
   function seedFlowTask(overrides: Partial<FlowTask> = {}): FlowTask {
@@ -146,6 +160,20 @@ describe('NotificationService', () => {
     Object.assign(t, overrides);
     flowTasks.set(t.id, t);
     return t;
+  }
+
+  /** 按角色生成的待办（无归属人）——审批链的真实形态，收件人靠角色反查。 */
+  function seedRoleBasedFlowTask(
+    permissionFlag: string,
+    instanceId: number,
+    overrides: Partial<FlowTask> = {},
+  ): FlowTask {
+    return seedFlowTask({
+      assigneeId: null,
+      permissionFlag,
+      instanceId,
+      ...overrides,
+    });
   }
 
   /** 群成员（groupId 默认 1，见 seedTask）。 */
@@ -201,7 +229,7 @@ describe('NotificationService', () => {
       const results = await service.checkReminders(new Date());
 
       expect(results).toHaveLength(1);
-      expect(results[0].assigneeId).toBe(10);
+      expect(results[0].recipients).toEqual([10]);
       expect(results[0].taskId).toBe(1);
       expect(results[0].remindCount).toBe(1);
       expect(flowTasks.get(1)!.remindCount).toBe(1);
@@ -243,7 +271,7 @@ describe('NotificationService', () => {
 
       const results = await service.checkReminders(new Date());
 
-      expect(results.map((r) => r.assigneeId)).toEqual([11]);
+      expect(results.map((r) => r.recipients)).toEqual([[11]]);
       expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(1);
     });
 
@@ -275,10 +303,86 @@ describe('NotificationService', () => {
       expect(results).toHaveLength(0);
     });
 
-    it('无处理人的待办跳过', async () => {
-      seedFlowTask({ createdAt: new Date(Date.now() - 48 * HOUR), assigneeId: null });
+    it('既无归属人也无角色的待办跳过，且不计数（催不到人）', async () => {
+      seedFlowTask({
+        createdAt: new Date(Date.now() - 48 * HOUR),
+        assigneeId: null,
+        permissionFlag: null,
+      });
       const results = await service.checkReminders(new Date());
+
       expect(results).toHaveLength(0);
+      expect(wechat.sendSubscribeMessage).not.toHaveBeenCalled();
+      // 不计数：等角色补上后仍能催，避免把「催不到人」记成已催。
+      expect(flowTasks.get(1)!.remindCount).toBe(0);
+    });
+
+    // ---- 按角色解析收件人：审批链的待办没有归属人（「任一持有该角色者办理即可」，
+    // 不能按会签一人一条生成待办），所以「推给谁」由催办按业务规则反查。 ----
+
+    it('按角色生成的待办：推给群内持有该角色的全部成员', async () => {
+      seedInstance(1, 'task:1');
+      seedTask({ id: 1, groupId: 1 });
+      seedRole(1, ROLE_CODE.DEPT_MANAGER_SUPERVISING);
+      seedMember(1, 101);
+      seedMember(1, 102);
+      seedMember(1, 103); // 群成员但无该角色 → 不推
+      seedUserRole(101, 1);
+      seedUserRole(102, 1);
+      const flowTask = seedRoleBasedFlowTask(ROLE_CODE.DEPT_MANAGER_SUPERVISING, 1, {
+        createdAt: new Date(Date.now() - 24 * HOUR),
+      });
+
+      const results = await service.checkReminders(new Date());
+
+      expect(results).toHaveLength(1);
+      expect([...results[0].recipients].sort()).toEqual([101, 102]);
+      expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(2); // 两人各一条
+      // 次数记在**待办**上：一个节点只催一次，不因收件人是多人而提速
+      expect(flowTask.remindCount).toBe(1);
+    });
+
+    it('多角色待办（会签合并的角色）命中任一角色即推送', async () => {
+      seedInstance(1, 'task:1');
+      seedTask({ id: 1, groupId: 1 });
+      seedRole(1, 'ROLE_A');
+      seedRole(2, 'ROLE_B');
+      seedMember(1, 201);
+      seedMember(1, 202);
+      seedUserRole(201, 1);
+      seedUserRole(202, 2);
+      seedRoleBasedFlowTask('ROLE_A,ROLE_B', 1, {
+        createdAt: new Date(Date.now() - 24 * HOUR),
+      });
+
+      const results = await service.checkReminders(new Date());
+
+      expect([...results[0].recipients].sort()).toEqual([201, 202]);
+    });
+
+    it('角色在群内无人时不催办', async () => {
+      seedInstance(1, 'task:1');
+      seedTask({ id: 1, groupId: 1 });
+      seedRole(1, ROLE_CODE.DEPT_MANAGER_SUPERVISING);
+      seedRoleBasedFlowTask(ROLE_CODE.DEPT_MANAGER_SUPERVISING, 1, {
+        createdAt: new Date(Date.now() - 24 * HOUR),
+      });
+
+      const results = await service.checkReminders(new Date());
+
+      expect(results).toHaveLength(0);
+      expect(wechat.sendSubscribeMessage).not.toHaveBeenCalled();
+    });
+
+    it('待办找不到对应流程实例/单据时不催办', async () => {
+      seedRoleBasedFlowTask(ROLE_CODE.DEPT_MANAGER_SUPERVISING, 999, {
+        createdAt: new Date(Date.now() - 24 * HOUR),
+      });
+
+      const results = await service.checkReminders(new Date());
+
+      expect(results).toHaveLength(0);
+      expect(wechat.sendSubscribeMessage).not.toHaveBeenCalled();
     });
   });
 
@@ -303,6 +407,23 @@ describe('NotificationService', () => {
       const results = await service.sendDailySummary(new Date());
 
       expect(results).toEqual([{ userId: 10, pendingApprovals: 1 }]);
+    });
+
+    it('按角色生成的待办计入群内持有该角色的全部成员（口径与催办一致）', async () => {
+      seedInstance(1, 'task:1');
+      seedTask({ id: 1, groupId: 1 });
+      seedRole(1, ROLE_CODE.DEPT_MANAGER_SUPERVISING);
+      seedMember(1, 101);
+      seedMember(1, 102);
+      seedUserRole(101, 1);
+      seedUserRole(102, 1);
+      seedRoleBasedFlowTask(ROLE_CODE.DEPT_MANAGER_SUPERVISING, 1);
+
+      const results = await service.sendDailySummary(new Date());
+
+      const byUser = new Map(results.map((r) => [r.userId, r.pendingApprovals]));
+      expect(byUser.get(101)).toBe(1);
+      expect(byUser.get(102)).toBe(1);
     });
 
     it('无待办不发送', async () => {
@@ -450,6 +571,26 @@ describe('NotificationService', () => {
         .mockResolvedValue([]);
 
       await service.sendScheduledUpcomingReminders();
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0]).toBeInstanceOf(Date);
+      spy.mockRestore();
+    });
+
+    it('催办 cron 入口调用 checkReminders 并传入当前时间', async () => {
+      const spy = jest.spyOn(service, 'checkReminders').mockResolvedValue([]);
+
+      await service.runScheduledReminders();
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0][0]).toBeInstanceOf(Date);
+      spy.mockRestore();
+    });
+
+    it('每日摘要 cron 入口调用 sendDailySummary 并传入当前时间', async () => {
+      const spy = jest.spyOn(service, 'sendDailySummary').mockResolvedValue([]);
+
+      await service.runScheduledDailySummary();
 
       expect(spy).toHaveBeenCalledTimes(1);
       expect(spy.mock.calls[0][0]).toBeInstanceOf(Date);
