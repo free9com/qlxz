@@ -95,6 +95,7 @@
 
     <!-- 操作按钮 -->
     <view class="actions">
+      <button wx:if="{{canCreateNext}}" class="act-btn primary" bindtap="createDownstream">生成{{nextTypeLabel}}</button>
       <button wx:if="{{canConfirm}}" class="act-btn primary" bindtap="confirm">确认并派发</button>
       <button wx:if="{{canSubmit}}" class="act-btn primary" bindtap="submit">提交</button>
       <button wx:if="{{canWithdraw}}" class="act-btn" bindtap="withdraw">撤回</button>

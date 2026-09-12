@@ -298,7 +298,7 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
 - 超时催办的「上次催办时间 / 已催次数」从 `approval_steps` 迁到 `flow_tasks`（新增 `reminded_at` / `remind_count`，迁移 `1723700000026`，守卫式）。规则不变：24h 第一次、48h 第二次、最多两次、未指派处理人跳过。
 - `NotificationService.checkReminders` / `sendDailySummary` 均改读 `flow_tasks`（`flowStatus=RUNNING`）；`ReminderResult.stepId` → `taskId`（无外部消费方）。`ScheduleModule` 的 `forFeature` 由 `ApprovalStep` 换成 `FlowTask`。
 - 「已办结不再催办」由表语义保证：办结即归档进 `flow_his_tasks` 并从 `flow_tasks` 删除。
-- **遗留（重要）**：引擎待办在生产代码里**从未解析到具体办理人**——`flowEngine.start()` 只在传 `participants` 时才把 `assigneeId` 落到待办，而 `TaskEngineService.submitTask` 不传（`participants` 仅出现在 spec 中）。改造前 `approval_steps.assignee_id` 也只在审批动作时写入、待办态同样为空，故行为一致、无回退；但**催办与每日摘要在真实数据下不会触发**。要生效需在提交时把「群内持有该节点角色的成员」作为 `participants` 传入（ticket 05 已具备该能力），属行为变更，待确认。
+- **遗留（已解决）**：引擎待办在生产代码里从未解析到具体办理人（`TaskEngineService.submitTask` 不传 `participants`，`assignee_id` 恒为空），导致催办与每日摘要在真实数据下不会触发。当时登记的修法「提交时把群内同角色成员作为 `participants` 传入」**经复核是错的**——那会把审批变成会签、要求同角色所有人全签；实际修法见下文「催办真正生效」一节。
 
 ### T10-11 · 存量回填（2026-09-12 跳过）
 - 前置检查确认无存量可迁：`approval_steps` **0 行**、`tasks` 中零条单据①、MySQL 仅 `qlxz` 一个 schema、`backup/*.sql` 九份转储也无审批数据。原因：07 之后该表已是引擎投影的读模型，且本库从未走过单据①审批。
@@ -321,10 +321,36 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
 - **PDF 未加**：版式硬约束为 1:1 沿用纸质样表，样表无「上游/下游单据」栏，故只做详情页。
 - 验证：后端全量 288 测试（新增 3 条链路用例：①→② 双向、B 线无上游、跨群不暴露）；PC `npm run build` 全绿。
 
-### 遗留 · ②③④ 的「从上游继承数据」链路未打通（重要）
-- 现状：后端 `TasksService.createTask` 已实现按 `parentId` 继承——**外协单位（②③④）**、**合同编号 + 任务名称（仅②）**；但**全代码库无任何入口传 `parentId`**（小程序 `chat.js` 发起面板只传 `groupId`/`type`；`task-form.js` 会读 `options.parentId` 却无人写入）。因此 A 线实际 `parent_id` 恒为 null，**继承从不触发**——① 通过后班长发起 ② 会得到一张空白单据，与 Q19「外协单位信息从上游单据自动继承」不符。
-- 已确认的后续范围（用户 2026-09-12）：① 在详情页加「从上游生成下游单据」入口（带 `parentId` 跳表单页）；② 继承字段扩展为 **任务名称 / 类别 / 内容 / 现场位置 / 计划时间**；③ 金额估算与经办信息（部门 / 经办人 / 结算方式）是否继承待定。
-- 本次只做了链路**展示**，未触碰创建流程。
+### ②③④ 继承链打通（2026-09-12 完成）
+- **入口**：小程序详情页新增「生成②任务单 / 生成③工程量确认单 / 生成④完工验收单」按钮（按单据类型推导下一环，`NEXT_TYPE`），仅**维修班长**且**本单已完成（含已归档）**时出现；点击带 `parentId` 跳表单页。表单页 `onLoad` 若带 `parentId`，调 `getTask(parentId)` 把可继承字段**预先带出**（用户可见可改），失败静默不阻断手填。
+- **后端继承规则统一**：②③④ 一律从**直接上游**继承「外协单位 / 合同编号 / 任务名称 / 任务类别 / 任务内容 / 实施地点 / 计划实施时间」，**本单已填的优先（空值才继承）**；逐级承接使 ①→②→③→④ 全链数据一致（Q19）。原先「合同编号仅 ② 继承」的特例一并放开到 ③④——合同编号是合同级属性，整条链同一合同。
+- **上游类型校验**：`② 的上游必须是 ①`、`③ 必须是 ②`、`④ 必须是 ③`（B 线同链），不符报 400。新增 `UPSTREAM_TYPE` 常量表。
+- **顺带修掉一个隐患**：表单未填日期会以空串上传，`@Type(() => Date)` 把它转成 **Invalid Date**，原样落库会报 `Incorrect datetime value`。现在 `createTask` 先经 `validDateOrUndefined()` 把非法日期清成 `undefined`，再由继承规则兜底。
+- **刻意未做**：表单字段集合保持原样（② 无「实施地点」、③ 无「任务内容」、④ 无任务描述类字段）——预填只覆盖表单里存在的字段，其余由后端继承补齐；**金额估算 / 经办信息（部门/经办人/结算方式）未纳入继承**（用户未选，保持逐单填写）；PC 后台未加该入口（发起单据是班长的动作，且 PC 取得不到角色上下文，加了多数用户只会拿到 403）。
+- 验证：后端全量 294 测试（新增 6 条：②承接①、③逐级承接、已填优先、上游类型不符、非法日期走继承、无上游不写脏值）；服务端与 PC `npm run build` 全绿。
+### @面板权限修正 · ③ 工程量确认单的发起项（2026-09-12 完成）
+- 现象：`getPanel` 曾对「外协负责人 / 外协员工 / 甲方现场人员」（`QUANTITY_EDITOR_ROLES`）额外挂一个 `kind=CREATE, taskType=QUANTITY` 的「填写工程量确认单」项，但 `createTask` 的 `assertCanCreate` 对四类单据**一律要求 `REPAIR_LEADER`**——这些用户点进去必然 403，是一条死路。
+- 判定依据：`docs/SPEC.md` §5.1③ 与 `CONTEXT.md`「四类单据审批链 3.」都写明**③ 由维修班长发起**；其余角色（甲方现场人员 / 外协员工 / 外协负责人）的职责是给**已存在**的 ③ 填写自己那一段，走 `assertQuantityEditor` 校验，入口在 ③ 详情页的分段编辑区。
+- 处理：**移除该面板项**，而不是放开 ③ 的创建权限——放开会偏离 SPEC，且是实质扩权。移除后 `QUANTITY_EDITOR_ROLES` 仍被 `assertQuantityEditor` 使用，未变孤儿。
+- 到达路径：外协负责人 / 业主现场代表 / 现场负责人经「待签待办」进入 ③；**外协员工不是 ③ 的签署人，没有待办**，只能从「我的」列表进入。若要让外协员工有更醒目的入口，需另议。
+- 验证：`tasks.service.spec.ts` 新增 1 条（外协负责人不再出现 ③ 发起项）；后端全量 295 测试全绿，`npm run build` 成功。
+
+### 催办真正生效 · 收件人解析 + 定时入口（2026-09-12 完成）
+- **两个叠加的失效原因**，缺一个都催不到人：
+  1. **收件人恒为空**：引擎待办只带 `permission_flag`（角色编码），`assignee_id` 只在**传 `participants` 时**才由参与者名单展开——而生产代码从不传，于是 `checkReminders` 里的 `if (assigneeId == null) continue` 把**所有真实待办都跳过了**。
+  2. **压根没有定时入口**：全库只有两个 `@Cron`（定时生成工单、开工前提醒）。催办与每日摘要只能靠 `POST /schedule/run/reminders` / `run/summary` 手动触发，而 `ScheduleModule` 的注释却把两者列为定时任务。
+- **复核结论：不能用「提交时传 `participants`」的办法修**。`flowEngine.start()` 的参与者名单经 `createTasksFor()` 展开成**一人一条**待办，而 ① 审批节点的 `node_ratio` 为 `null`（= 需全部通过）——一旦传入，审批就从「任一持有该角色者办理即可」变成「同角色所有人全签」，是实质回归（ticket 08 已为签署链避过同一个坑）。
+- **正解：不动引擎**。新增 `NotificationService.recipientsOf(flowTask)`：
+  - 会签类待办已有归属人（`assignee_id`）→ 只推给他；
+  - 按角色生成的待办 → 由 `instance_id` → `flow_instances.business_id`(`task:<id>`) → 单据 → `group_id` 反查工作群，再取**群内持有该角色（支持逗号分隔的多角色，命中任一即可）的全部成员**，逐一推送（用户 2026-09-12 确认「全部推送」）。
+  - 原有 `findRecipientIds()` 泛化为 `findGroupMemberIds(groupId, roleCodes)`，开工前提醒改为传 `UPCOMING_NOTIFY_ROLES`，两处共用同一套「群成员 ∩ 角色」查询。
+- **计数仍记在待办上**：`remind_count` / `reminded_at` 属于 `flow_tasks`，一个节点最多催两次，**不因收件人是多人而提速**。
+- **催不到人不计数**：角色在群里无人 / 待办既无归属人也无角色 / 反查不到单据时，跳过且**不累加次数**——等角色补上后仍能催，避免把「催不到人」记成已催。
+- **补定时入口**：`@Cron(REMIND_CHECK_CRON)` 每小时催一次（扫描频率须高于 24h / 48h 门槛），`@Cron(SUMMARY_CRON)` 每天 08:00 推摘要；两者均可用环境变量覆盖（`REMIND_CHECK_CRON` / `DAILY_SUMMARY_CRON`）。手动触发端点保留。
+- **每日摘要同步改口径**（与催办一致）：按角色生成的待办计入该角色在本群内的全部成员。文案由「您有超时未处理的**审批**待办」改为「您有超时未处理的待办」——②③④ 的待办是签署而非审批。
+- **踩坑（又踩一次）**：给 `NotificationService` 新增 `@InjectRepository(FlowInstance)` 时只加了 import、**忘了往 `ScheduleModule` 的 `forFeature([...])` 里加实体**，后端起不来（`Nest can't resolve dependencies of the NotificationService (..., FlowInstanceRepository, ...)`）。单测与 `nest build` 都发现不了，是**启动冒烟**抓到的——与 2026-09-01 那条记的完全同一个坑。
+- 验证：`tsc --noEmit` 0 error；后端全量 302 测试（新增 7 条：按角色推给群内全部成员、多角色逗号分隔命中任一、角色无人不催、反查不到实例不催、催不到人不计数、摘要按角色计数、两个 cron 入口）；`npm run build` 成功；构建产物 3100 端口启动冒烟 `/health` 200、无 DI 报错。
+- **仍未端到端验证**：真实待办 → 用户实际收到订阅消息（本库 `flow_tasks` 为空，需先走一遍 ① 审批产生待办）。另注意订阅消息需用户先授权，模板 ID 未配置时 `sendSubscribeMessage` 静默降级为不发送。
 
 ## 行动项（用户侧）
 1. 完成小程序企业认证 + 工信部备案（原始 ID `gh_d1ffdf155884`）

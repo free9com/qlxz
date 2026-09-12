@@ -65,6 +65,24 @@ const CREATE_ACTIONS: Record<TaskType, { role: RoleCode; label: string }> = {
   [TaskType.ACCEPTANCE]: { role: ROLE_CODE.REPAIR_LEADER, label: '发起完工验收单' },
 };
 
+/** 单据类型中文名（错误文案用）。 */
+const TASK_TYPE_NAME: Record<TaskType, string> = {
+  [TaskType.APPROVAL]: '任务审批单',
+  [TaskType.TASK]: '任务单',
+  [TaskType.QUANTITY]: '工程量确认单',
+  [TaskType.ACCEPTANCE]: '完工验收单',
+};
+
+/**
+ * 各下游单据的**直接上游**类型（`parent_id` 串的承接顺序）：
+ * A 线 ①→②→③→④；B 线从 ② 起步，③④ 同样逐级承接。① 无上游。
+ */
+const UPSTREAM_TYPE: Partial<Record<TaskType, TaskType>> = {
+  [TaskType.TASK]: TaskType.APPROVAL,
+  [TaskType.QUANTITY]: TaskType.TASK,
+  [TaskType.ACCEPTANCE]: TaskType.QUANTITY,
+};
+
 /** 可"填写工程量确认单"的角色（班长/外协负责人/外协员工/甲方现场人员）。 */
 const QUANTITY_EDITOR_ROLES: readonly RoleCode[] = [
   ROLE_CODE.REPAIR_LEADER,
@@ -175,12 +193,12 @@ export class TasksService {
         actions.push({ kind: 'CREATE', taskType: type, label: def.label });
       }
     }
-    // 签字类角色：非班长也可发起填写/签字操作。
-    if (!roleSet.has(ROLE_CODE.REPAIR_LEADER)) {
-      if (QUANTITY_EDITOR_ROLES.some((r) => roleSet.has(r))) {
-        actions.push({ kind: 'CREATE', taskType: TaskType.QUANTITY, label: '填写工程量确认单' });
-      }
-    }
+    // 注：③ 工程量确认单**只由维修班长发起**（SPEC §5.1③ / CONTEXT.md 四类单据审批链 3.）。
+    // 外协负责人 / 外协员工 / 甲方现场人员不创建 ③，他们的职责是给**已存在**的 ③
+    // 填写自己那一段（走 `assertQuantityEditor`，入口在 ③ 详情页的分段编辑区）。
+    // 这里曾给这些角色也挂过「填写工程量确认单」的发起项，但 `createTask` 的
+    // `assertCanCreate` 对四类单据一律要求 REPAIR_LEADER，点进去必然 403——已移除。
+    //
     // 项目管理员：B 线手动派发免费工单（②任务单，跳过单据①，待班长确认后正式派发）。
     if (roleSet.has(ROLE_CODE.PROJECT_ADMIN)) {
       actions.push({
@@ -253,25 +271,40 @@ export class TasksService {
 
   // ---------------------------------------------------------------- 创建/查询
 
-  /** 创建单据（草稿）。校验发起角色；②③④继承上游外协单位。 */
+  /** 创建单据（草稿）。校验发起角色；②③④ 从**直接上游**承接数据。 */
   async createTask(userId: number, dto: CreateTaskDto): Promise<Task> {
     const group = await this.mustGetGroup(dto.groupId);
     await this.assertMember(dto.groupId, userId);
     await this.assertCanCreate(userId, dto.type);
 
+    // 表单未填的日期以空串传上来，`@Type(() => Date)` 会把它转成 Invalid Date，
+    // 直接落库会报 "Incorrect datetime value"。统一清成 undefined，交给继承规则兜底。
+    dto.plannedStartAt = validDateOrUndefined(dto.plannedStartAt);
+    dto.acceptanceAt = validDateOrUndefined(dto.acceptanceAt);
+
     let companyId = dto.companyId ?? null;
-    let parentId = dto.parentId ?? null;
-    // ②③④ 从上游单据继承外协单位（SPEC §5.1②）。
+    const parentId = dto.parentId ?? null;
+
+    // ②③④ 是承接上游单据数据的**下游单据**：外协单位 / 合同编号 / 任务描述类字段
+    // 一律从直接上游继承（本单已填的优先，即"空值才继承"）。
+    // 逐级承接（①→②→③→④，B 线 ②→③→④）使整条链的数据保持一致（Q19）。
     if (parentId && dto.type !== TaskType.APPROVAL) {
       const parent = await this.mustGetTask(parentId);
+      const expected = UPSTREAM_TYPE[dto.type];
+      if (expected != null && parent.type !== expected) {
+        throw new BadRequestException(
+          `${TASK_TYPE_NAME[dto.type]} 的上游应为${TASK_TYPE_NAME[expected]}`,
+        );
+      }
       if (!companyId && parent.companyId) {
         companyId = parent.companyId;
       }
-      // ②任务单继承上游合同编号与任务名称。
-      if (dto.type === TaskType.TASK) {
-        dto.contractNo = dto.contractNo || parent.contractNo;
-        dto.taskName = dto.taskName || parent.taskName;
-      }
+      dto.contractNo = dto.contractNo || parent.contractNo;
+      dto.taskName = dto.taskName || parent.taskName;
+      dto.taskCategory = dto.taskCategory || parent.taskCategory;
+      dto.taskContent = dto.taskContent || parent.taskContent || undefined;
+      dto.siteLocation = dto.siteLocation || parent.siteLocation;
+      dto.plannedStartAt = dto.plannedStartAt ?? parent.plannedStartAt ?? undefined;
     }
 
     const task = await this.engine.createTask({
@@ -759,4 +792,11 @@ export class TasksService {
     }
     return patch;
   }
+}
+
+/** 空串 / 非法日期一律视作「未填」（表单未填日期会传空串，经 `@Type` 变成 Invalid Date）。 */
+function validDateOrUndefined(value: Date | undefined): Date | undefined {
+  if (!value) return undefined;
+  const time = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isNaN(time) ? undefined : value;
 }

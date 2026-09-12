@@ -85,6 +85,34 @@ Page({
     }
     this.setData({ isAdmin, groupId, groupName, type, typeLabel: taskTypeLabel(type), fields, form, parentId });
     wx.setNavigationBarTitle({ title: groupName || taskTypeLabel(type) });
+    // 下游单据：把上游可继承的字段预先带出（后端也会继承，这里让用户看得见、可改）。
+    if (parentId) {
+      this.prefillFromParent(parentId);
+    }
+  },
+
+  /**
+   * 从上游单据带出可继承字段（任务名称/类别/内容/实施地点/计划实施时间）。
+   * 失败不阻断手填——后端仍会按 parentId 补齐空值。
+   */
+  async prefillFromParent(parentId) {
+    try {
+      await ensureLogin();
+      const detail = await api.getTask(parentId);
+      const parent = (detail && detail.task) || {};
+      const patch = {};
+      for (const f of this.data.fields) {
+        const v = parent[f.key];
+        if (v == null || v === '') continue;
+        // 日期字段取 YYYY-MM-DD（picker 需要）。
+        patch[`form.${f.key}`] = f.type === 'date' ? String(v).slice(0, 10) : String(v);
+      }
+      if (Object.keys(patch).length > 0) {
+        this.setData(patch);
+      }
+    } catch {
+      // 带出失败忽略，用户手填即可。
+    }
   },
 
   onInput(e) {

@@ -16,13 +16,24 @@ const SIGN_ROLES = {
   4: ['CONTRACTOR_WORKER', 'CONTRACTOR_LEADER', 'OWNER_SITE_REP', 'SITE_LEADER', 'DEPT_MANAGER_SUPERVISING'],
 };
 
+/** 下游单据类型：①→②→③→④ 逐级承接（B 线从 ② 起步，同一条链）。 */
+const NEXT_TYPE = {
+  [TASK_TYPE.APPROVAL]: TASK_TYPE.TASK,
+  [TASK_TYPE.TASK]: TASK_TYPE.QUANTITY,
+  [TASK_TYPE.QUANTITY]: TASK_TYPE.ACCEPTANCE,
+};
+
 Page({
   data: {
     id: null,
     myId: null,
     myRoles: [],
-    detail: null, // { task, steps, signatures, segments, attachments, company }
+    detail: null, // { task, steps, signatures, segments, attachments, company, upstream, downstream }
     loading: true,
+    // 生成下游单据（带 parentId 跳表单页，下游自动承接本单数据）
+    nextType: null,
+    nextTypeLabel: '',
+    canCreateNext: false,
     // 签名弹层
     signVisible: false,
     signRole: '', // 当前签名角色
@@ -56,6 +67,15 @@ Page({
     const id = Number(e.currentTarget.dataset.id);
     if (!id) return;
     wx.navigateTo({ url: `/pages/task-detail/task-detail?id=${id}` });
+  },
+
+  /** 由本单生成下游单据（带 parentId，下游自动承接本单数据）。 */
+  createDownstream() {
+    const { id, nextType, detail } = this.data;
+    if (!id || !nextType || !detail) return;
+    wx.navigateTo({
+      url: `/pages/task-form/task-form?groupId=${detail.task.groupId}&type=${nextType}&parentId=${id}`,
+    });
   },
 
   async loadDetail() {
@@ -125,6 +145,11 @@ Page({
       const canConfirm =
         task.status === 'PENDING_CONFIRM' && myRoles.includes('REPAIR_LEADER');
 
+      // 生成下游单据：本单已完成（含已归档）→ 班长可发起下一环，下游承接本单数据。
+      const nextType = NEXT_TYPE[task.type] || null;
+      const settled = task.status === 'COMPLETED' || task.status === 'ARCHIVED';
+      const canCreateNext = !!nextType && settled && myRoles.includes('REPAIR_LEADER');
+
       const mine = detail._segments.find((s) => s.isMine);
       this.setData({
         detail,
@@ -137,6 +162,9 @@ Page({
         canComplete,
         canEditSegment,
         canConfirm,
+        nextType,
+        nextTypeLabel: nextType ? taskTypeLabel(nextType) : '',
+        canCreateNext,
         loading: false,
       });
     } catch (err) {

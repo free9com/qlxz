@@ -201,6 +201,16 @@ describe('TasksService', () => {
       ]);
     });
 
+    it('非班长的工程量编辑角色不出现③发起项（否则点进去必 403）', async () => {
+      // userId 2 = 外协负责人：在 QUANTITY_EDITOR_ROLES 内，但 ③ 只由维修班长发起；
+      // 他的入口是③详情页的分段编辑区（assertQuantityEditor），不是发起新单据。
+      const panel = await service.getPanel(1, 2);
+      const createTypes = panel.actions
+        .filter((a) => a.kind === 'CREATE')
+        .map((a) => a.taskType);
+      expect(createTypes).toEqual([]);
+    });
+
     it('非群成员查询面板被拒', async () => {
       await expect(service.getPanel(1, 99)).rejects.toThrow('非群成员');
     });
@@ -347,6 +357,148 @@ describe('TasksService', () => {
 
       const detail = await service.getDetail(child.id, 1);
       expect(detail.upstream).toBeNull();
+    });
+  });
+
+  describe('②③④ 从上游承接数据', () => {
+    /** 建一张①，带上任务描述类字段 / 合同编号 / 外协单位。 */
+    async function createApproval() {
+      return service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.APPROVAL,
+          groupId: 1,
+          taskName: '72号搅拌器检查',
+          taskCategory: '维修',
+          taskContent: '检查并更换机械密封',
+          siteLocation: '3号泵房',
+          plannedStartAt: new Date('2026-09-20T09:00:00Z'),
+          contractNo: 'C-2026-001',
+          companyId: 9,
+        }),
+      );
+    }
+
+    it('② 承接 ① 的任务描述类字段、合同编号与外协单位', async () => {
+      const parent = await createApproval();
+      const child = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: parent.id,
+        }),
+      );
+
+      expect(child).toMatchObject({
+        parentId: parent.id,
+        taskName: '72号搅拌器检查',
+        taskCategory: '维修',
+        taskContent: '检查并更换机械密封',
+        siteLocation: '3号泵房',
+        contractNo: 'C-2026-001',
+        companyId: 9,
+      });
+      expect(child.plannedStartAt).toEqual(new Date('2026-09-20T09:00:00Z'));
+    });
+
+    it('③ 从 ② 逐级承接（整条链数据一致）', async () => {
+      const approval = await createApproval();
+      const task2 = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: approval.id,
+        }),
+      );
+      const task3 = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.QUANTITY,
+          groupId: 1,
+          parentId: task2.id,
+        }),
+      );
+
+      expect(task3).toMatchObject({
+        parentId: task2.id,
+        taskName: '72号搅拌器检查',
+        taskCategory: '维修',
+        taskContent: '检查并更换机械密封',
+        siteLocation: '3号泵房',
+        contractNo: 'C-2026-001',
+        companyId: 9,
+      });
+    });
+
+    it('本单已填的字段不被上游覆盖，未填的才继承', async () => {
+      const parent = await createApproval();
+      const child = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: parent.id,
+          taskName: '现场临时调整',
+          siteLocation: '5号泵房',
+        }),
+      );
+
+      expect(child.taskName).toBe('现场临时调整');
+      expect(child.siteLocation).toBe('5号泵房');
+      expect(child.taskCategory).toBe('维修'); // 未填 → 继承
+    });
+
+    it('上游类型不符时拒绝（④ 的上游必须是 ③）', async () => {
+      const approval = await createApproval();
+      const task2 = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: approval.id,
+        }),
+      );
+
+      await expect(
+        service.createTask(
+          1,
+          Object.assign(new CreateTaskDto(), {
+            type: TaskType.ACCEPTANCE,
+            groupId: 1,
+            parentId: task2.id,
+          }),
+        ),
+      ).rejects.toThrow('完工验收单 的上游应为工程量确认单');
+    });
+
+    it('未填日期（空串经 @Type 转出的 Invalid Date）不落库，改从上游继承', async () => {
+      const parent = await createApproval();
+      const child = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: parent.id,
+          plannedStartAt: new Date(''), // 表单未填时 class-transformer 的产物
+        }),
+      );
+
+      expect(child.plannedStartAt).toEqual(new Date('2026-09-20T09:00:00Z'));
+    });
+
+    it('无上游时未填日期不写脏值', async () => {
+      const task = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          plannedStartAt: new Date(''),
+        }),
+      );
+
+      expect(task.plannedStartAt ?? null).toBeNull();
     });
   });
 
