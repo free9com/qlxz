@@ -62,8 +62,8 @@
             data-task-id="{{item.taskId}}"
             bindtap="tapTodo"
           >
-            <text class="panel-item-main">[{{typeLabel(item.taskType)}}] {{item.taskName}}</text>
-            <text class="panel-item-sub">{{item.role}}</text>
+            <text class="panel-item-main">{{item.title}}</text>
+            <text class="panel-item-sub">{{item.subLabel}}</text>
           </view>
         </view>
         <!-- 发起操作 -->

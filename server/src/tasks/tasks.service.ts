@@ -39,14 +39,24 @@ export interface PanelAction {
   label: string;
 }
 
-/** @面板待办项：待我审批 / 待我签字的单据。 */
+/** @面板待办项的类别。 */
+export type PanelTodoKind =
+  | 'APPROVE' // 待我审批（单据①当前节点角色与我匹配）
+  | 'SIGN' // 待我签署（②③④未签角色与我匹配）
+  | 'FILL_SEGMENT'; // 待我填写工程量段落（单据③）
+
+/** @面板待办项：待我审批 / 待我签字 / 待我填写工程量。 */
 export interface PanelTodo {
   taskId: number;
   taskType: TaskType;
   orderNo: string;
   taskName: string;
   status: TaskStatus;
-  /** 待办类型：审批中当前节点角色 或 待签署角色 */
+  kind: PanelTodoKind;
+  /**
+   * 审批中当前节点角色 或 待签署角色。
+   * `kind=FILL_SEGMENT` 时为空串——填段落不绑定单一角色（可填角色有多个）。
+   */
   role: string;
 }
 
@@ -213,7 +223,15 @@ export class TasksService {
     return { roles, actions, todos };
   }
 
-  /** 收集待办：待审批（单据①当前节点角色与我匹配）+ 待签字（②③④未签角色与我匹配）。 */
+  /**
+   * 收集待办：
+   * - 待审批：单据①当前节点角色与我匹配；
+   * - 待签字：②③④未签角色与我匹配；
+   * - 待填工程量：单据③中我可填段落、且尚未写过段落。
+   *
+   * 第三条是为**外协员工 / 甲方现场人员**这类"只填段落、不签字"的角色准备的入口：
+   * 他们不在 ③ 的签署角色集合里，没有签署待办，否则只能从「我的」列表翻进去。
+   */
   private async collectTodos(
     projectId: number,
     userId: number,
@@ -228,34 +246,47 @@ export class TasksService {
       if (task.type === TaskType.APPROVAL) {
         const current = currentPendingStep(await this.approvalStepsOf(task));
         if (current && roleSet.has(current.stepRole as RoleCode)) {
-          todos.push(this.toTodo(task, current.stepRole));
+          todos.push(this.toTodo(task, 'APPROVE', current.stepRole));
         }
-      } else {
-        const allowed = rolesForType(task.type);
-        const sigs = await this.signaturesRepository.find({ where: { taskId: task.id } });
-        const signedRoles = new Set(sigs.map((s) => s.role));
-        const signedUsers = new Set(sigs.map((s) => s.userId));
-        const missing = allowed.filter((r) => !signedRoles.has(r));
-        // 该用户已签过则不再作为待办（同人兼角色去重）。
-        if (!signedUsers.has(userId)) {
-          for (const role of missing) {
-            if (roleSet.has(role as RoleCode)) {
-              todos.push(this.toTodo(task, role));
-            }
-          }
+        continue;
+      }
+
+      // 单据③：可填段落的角色若还没写过段落 → 提示去填自己的段落。
+      if (
+        task.type === TaskType.QUANTITY &&
+        QUANTITY_EDITOR_ROLES.some((r) => roleSet.has(r))
+      ) {
+        const mine = await this.segmentsRepository.find({
+          where: { taskId: task.id, authorId: userId },
+        });
+        if (mine.length === 0) {
+          todos.push(this.toTodo(task, 'FILL_SEGMENT', ''));
+        }
+      }
+
+      const allowed = rolesForType(task.type);
+      const sigs = await this.signaturesRepository.find({ where: { taskId: task.id } });
+      const signedRoles = new Set(sigs.map((s) => s.role));
+      const missing = allowed.filter((r) => !signedRoles.has(r));
+      // 按**角色**判重，而不是「该用户签过就整体跳过」：同一人兼任多个签署角色时，
+      // 每个角色各存一条签名记录，签完一个后其余角色仍要提示（否则他会卡住）。
+      for (const role of missing) {
+        if (roleSet.has(role as RoleCode)) {
+          todos.push(this.toTodo(task, 'SIGN', role));
         }
       }
     }
     return todos;
   }
 
-  private toTodo(task: Task, role: string): PanelTodo {
+  private toTodo(task: Task, kind: PanelTodoKind, role: string): PanelTodo {
     return {
       taskId: task.id,
       taskType: task.type,
       orderNo: task.orderNo,
       taskName: task.taskName,
       status: task.status,
+      kind,
       role,
     };
   }
@@ -591,14 +622,28 @@ export class TasksService {
     return this.engine.withdrawTask(taskId, userId);
   }
 
-  async signTask(taskId: number, userId: number, dto: { role: string; imageKey: string }): Promise<Signature> {
+  /**
+   * 签名。操作者在本单上持有的**全部**签署角色一并传给引擎：兼任多角色时一次
+   * 签署即覆盖其所有角色节点（Q10），并按角色各存一行签名记录。
+   */
+  async signTask(
+    taskId: number,
+    userId: number,
+    dto: { role: string; imageKey: string },
+  ): Promise<Signature[]> {
     const task = await this.mustGetTask(taskId);
     await this.assertMember(task.groupId, userId);
     await this.assertUserRole(userId, dto.role);
+
+    // 角色由服务端从库里取，客户端只提交"当前点的那个角色"，避免伪造签署角色。
+    const myRoles = await this.usersService.getRoles(userId);
+    const roles = rolesForType(task.type).filter((r) => myRoles.includes(r));
+
     return this.engine.signTask(taskId, {
       operatorId: userId,
       role: dto.role as RoleCode,
       imageKey: dto.imageKey,
+      roles,
     });
   }
 

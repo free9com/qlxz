@@ -235,10 +235,11 @@ export class TaskEngineService {
   // ---------------------------------------------------------------- 签名
 
   /**
-   * 签名。同一人兼任多个签署角色时只签一次（task+user 唯一），
-   * Signature.role 记录其签署角色；PDF 各栏位渲染同一签名图。
+   * 签名。**按角色各存一行**：同一人兼任多个签署角色时，每个角色留下独立记录，
+   * 齐备判定（`completeSigning`）与 PDF 各栏位才能按角色取到签名；
+   * 同一签名图在多个栏位复用（Q10）。
    */
-  async signTask(taskId: number, input: SignInput): Promise<Signature> {
+  async signTask(taskId: number, input: SignInput): Promise<Signature[]> {
     const task = await this.mustGetTask(taskId);
     if (task.status !== TaskStatus.IN_PROGRESS) {
       throw new BadRequestException('仅审批/签署中可签名');
@@ -249,57 +250,72 @@ export class TaskEngineService {
       throw new ForbiddenException(`角色 ${input.role} 不在本单据签署角色集合内`);
     }
 
-    const existing = await this.signaturesRepository.findOne({
-      where: { taskId: task.id, userId: input.operatorId },
-    });
-    if (existing) {
-      // 同人兼任：只保留一条签名记录，更新为当前签署角色。
-      existing.role = input.role;
-      existing.imageKey = input.imageKey;
-      existing.signedAt = new Date();
-      return this.signaturesRepository.save(existing);
+    // 本次签署覆盖的角色：提交的角色 + 调用方给出的其它角色（兼任时一次签完），
+    // 并收敛到本单签署角色集合内——客户端无法借此写入集合外的角色。
+    const wanted = new Set<string>([input.role, ...(input.roles ?? [])]);
+    const roles = allowed.filter((r) => wanted.has(r));
+
+    const now = new Date();
+    const saved: Signature[] = [];
+    for (const role of roles) {
+      const existing = await this.signaturesRepository.findOne({
+        where: { taskId: task.id, userId: input.operatorId, role },
+      });
+      if (existing) {
+        // 同一角色重复签署：只刷新签名图与时间（幂等，不新增行）。
+        existing.imageKey = input.imageKey;
+        existing.signedAt = now;
+        saved.push(await this.signaturesRepository.save(existing));
+        continue;
+      }
+      saved.push(
+        await this.signaturesRepository.save(
+          this.signaturesRepository.create({
+            taskId: task.id,
+            userId: input.operatorId,
+            role,
+            imageKey: input.imageKey,
+            signedAt: now,
+          }),
+        ),
+      );
     }
 
-    const signature = this.signaturesRepository.create({
-      taskId: task.id,
-      userId: input.operatorId,
-      role: input.role,
-      imageKey: input.imageKey,
-      signedAt: new Date(),
-    });
-    const savedSignature = await this.signaturesRepository.save(signature);
+    // 推进引擎：完成本次签署覆盖的待办节点（兼任多角色一次签完）。
+    await this.advanceSigning(task, { ...input, roles });
 
-    // 推进引擎：完成本次签署人命中的所有签署节点（兼任多角色一次签完）。
-    await this.advanceSigning(task, input);
-    return savedSignature;
+    return saved;
   }
 
   /**
-   * 推进签署链：完成当前用户命中的所有待办节点，全部签完后工单转已完成。
+   * 推进签署链：完成本次署名覆盖的待办节点，最后一个节点签完即工单转已完成。
    *
-   * 兼任多角色的用户一次签署即覆盖其所有角色节点（Q10），
-   * 与 `signatures` 表「同人只留一条记录」的行为保持一致。
+   * 签署节点在定义里按顺序**串联**，任一时刻通常只有一个待办；因此每办完一个就重读
+   * 视图，让「同一人持有多个角色」时把当前可办的节点一次办完。
+   * 同一 `nodeCode` 每次签署只办一条，避免把会签节点的其它参与者也一并签掉。
    */
   private async advanceSigning(task: Task, input: SignInput): Promise<void> {
     if (task.type === TaskType.APPROVAL) return; // 审批单走 approveStep
-    const view = await this.flowEngine.describe(businessIdOf(task.id));
-    if (!view) return; // 未走引擎的旧工单，保持原行为
+    const roles = new Set<string>([input.role, ...(input.roles ?? [])]);
+    const doneNodes = new Set<string>();
 
-    const roles = new Set<string>(input.roles ?? [input.role]);
-    roles.add(input.role);
-    const targets = view.tasks.filter((t) => {
-      if (!t.permissionFlag) return true;
-      const allowed = t.permissionFlag.split(',').map((r) => r.trim()).filter(Boolean);
-      return allowed.length === 0 || allowed.some((r) => roles.has(r));
-    });
-    if (targets.length === 0) return;
+    for (;;) {
+      const view = await this.flowEngine.describe(businessIdOf(task.id));
+      if (!view) return; // 未走引擎的旧工单，保持原行为
 
-    for (const target of targets) {
+      const target = view.tasks
+        .filter((t) => !doneNodes.has(t.nodeCode))
+        .map((t) => ({ flowTask: t, role: this.matchingRole(t, roles, input.role) }))
+        .find((x) => x.role != null);
+      if (!target) break;
+
+      doneNodes.add(target.flowTask.nodeCode);
       await this.flowEngine.complete({
-        taskId: target.id,
+        taskId: target.flowTask.id,
         operatorId: input.operatorId,
         approve: true,
-        role: input.role,
+        // 引擎按**节点自己的角色**校验办理人，故必须传命中的那个角色。
+        role: target.role as RoleCode,
       });
     }
 
@@ -308,6 +324,24 @@ export class TaskEngineService {
       task.status = TaskStatus.COMPLETED;
       await this.tasksRepository.save(task);
     }
+  }
+
+  /**
+   * 待办节点上被 `roles` 命中的角色：优先取节点自身角色（引擎按它校验办理人）；
+   * 节点未约束角色时退回提交的角色（引擎对无角色节点不做校验）；
+   * 都不命中返回 null，表示该节点本次办不了。
+   */
+  private matchingRole(
+    flowTask: { permissionFlag: string | null },
+    roles: Set<string>,
+    fallback: string,
+  ): string | null {
+    const allowed = (flowTask.permissionFlag ?? '')
+      .split(',')
+      .map((r) => r.trim())
+      .filter(Boolean);
+    if (allowed.length === 0) return fallback;
+    return allowed.find((r) => roles.has(r)) ?? null;
   }
 
   /** 单据类型 → 签署流程编码。 */

@@ -1,6 +1,6 @@
 const api = require('../../utils/api');
 const { ensureLogin, getUserId } = require('../../utils/auth');
-const { taskTypeLabel, statusLabel } = require('../../utils/roles');
+const { roleLabel, taskTypeLabel, statusLabel } = require('../../utils/roles');
 
 const POLL_INTERVAL = 3000; // 轮询间隔（毫秒）
 
@@ -185,6 +185,17 @@ Page({
     try {
       await ensureLogin();
       const panel = await api.getPanel(this.data.groupId);
+      // WXML 表达式不支持函数调用，展示文案在这里预拼（与 task-detail 的 _typeLabel 同一套做法）。
+      panel._todos = (panel.todos || []).map((t) => ({
+        ...t,
+        title: `[${taskTypeLabel(t.taskType)}] ${t.taskName || ''}`,
+        subLabel:
+          t.kind === 'FILL_SEGMENT'
+            ? '待填写工程量'
+            : t.kind === 'SIGN'
+              ? `待签署 · ${roleLabel(t.role)}`
+              : `待审批 · ${roleLabel(t.role)}`,
+      }));
       this.setData({ panel, panelLoading: false });
     } catch (err) {
       this.setData({ panelLoading: false });
@@ -231,8 +242,4 @@ Page({
     }
   },
 
-  // 供 wxml 使用：单据类型中文名。
-  typeLabel(type) {
-    return taskTypeLabel(Number(type));
-  },
 });

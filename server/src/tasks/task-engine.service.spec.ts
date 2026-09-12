@@ -332,24 +332,75 @@ describe('TaskEngineService', () => {
     });
   });
 
-  describe('同人兼角色去重签名', () => {
-    it('同一人签署两个角色只保留一条签名记录', async () => {
-      const task = await service.createTask({ type: TaskType.TASK, projectId: 1, groupId: 1, creatorId: 1 });
+  describe('同人兼角色签署', () => {
+    /** 建一张②并提交（签署链：外协负责人 → 业主现场代表 → 现场负责人）。 */
+    async function submittedTask() {
+      const task = await service.createTask({
+        type: TaskType.TASK,
+        projectId: 1,
+        groupId: 1,
+        creatorId: 1,
+      });
       await service.submitTask(task.id, 1);
+      return task;
+    }
 
-      await service.signTask(task.id, { operatorId: 30, role: ROLE_CODE.OWNER_SITE_REP, imageKey: 'img' });
-      await service.signTask(task.id, { operatorId: 30, role: ROLE_CODE.SITE_LEADER, imageKey: 'img' });
+    it('一人兼两个角色：按角色各存一行，且两个角色节点都被推进（回归）', async () => {
+      const task = await submittedTask();
+
+      // 外协负责人由另一人签
+      await service.signTask(task.id, {
+        operatorId: 20,
+        role: ROLE_CODE.CONTRACTOR_LEADER,
+        imageKey: 'img-20',
+      });
+      // userId 30 兼任 业主代表 + 现场负责人（与真实数据里袁昊的情形一致）
+      await service.signTask(task.id, {
+        operatorId: 30,
+        role: ROLE_CODE.OWNER_SITE_REP,
+        imageKey: 'img-30',
+        roles: [ROLE_CODE.OWNER_SITE_REP, ROLE_CODE.SITE_LEADER],
+      });
 
       const sigs = signatures.filter((s) => s.taskId === task.id && s.userId === 30);
-      expect(sigs.length).toBe(1);
-      expect(sigs[0].role).toBe(ROLE_CODE.SITE_LEADER);
+      expect(sigs.map((s) => s.role).sort()).toEqual([
+        ROLE_CODE.OWNER_SITE_REP,
+        ROLE_CODE.SITE_LEADER,
+      ]);
+      // 回归点：此前同人的第二条签名会被覆盖且不推进引擎，齐备判定永远缺角色
+      expect(getOrder(task.id).status).toBe(TaskStatus.COMPLETED);
+      await expect(service.completeSigning(task.id)).resolves.toMatchObject({
+        status: TaskStatus.COMPLETED,
+      });
+    });
+
+    it('同一角色重复签署幂等：只刷新签名图与时间，不新增行', async () => {
+      const task = await submittedTask();
+
+      await service.signTask(task.id, {
+        operatorId: 20,
+        role: ROLE_CODE.CONTRACTOR_LEADER,
+        imageKey: 'first',
+      });
+      await service.signTask(task.id, {
+        operatorId: 20,
+        role: ROLE_CODE.CONTRACTOR_LEADER,
+        imageKey: 'second',
+      });
+
+      const sigs = signatures.filter((s) => s.taskId === task.id);
+      expect(sigs).toHaveLength(1);
+      expect(sigs[0].imageKey).toBe('second');
     });
 
     it('签字时角色不在签署集合内被拒绝', async () => {
-      const task = await service.createTask({ type: TaskType.TASK, projectId: 1, groupId: 1, creatorId: 1 });
-      await service.submitTask(task.id, 1);
+      const task = await submittedTask();
       await expect(
-        service.signTask(task.id, { operatorId: 30, role: ROLE_CODE.GENERAL_MANAGER, imageKey: 'img' }),
+        service.signTask(task.id, {
+          operatorId: 30,
+          role: ROLE_CODE.GENERAL_MANAGER,
+          imageKey: 'img',
+        }),
       ).rejects.toThrow('不在本单据签署角色集合');
     });
   });

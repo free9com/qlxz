@@ -110,10 +110,15 @@ describe('TasksService', () => {
       return null;
     }),
   };
+  /**
+   * 群成员：1 维修班长（班长）、2 外协负责人（③的签署人）、3 外协员工（只填段落）、
+   * 4 兼任「业主现场代表 + 现场负责人」、99 非成员。
+   */
+  const GROUP_MEMBER_IDS = [1, 2, 3, 4];
+
   const membersRepo = {
     findOne: jest.fn(async (opts: { where: Record<string, unknown> }) => {
-      // userId 1、2 是群成员，99 不是。
-      if ((opts.where.userId === 1 || opts.where.userId === 2) && opts.where.groupId === 1) {
+      if (GROUP_MEMBER_IDS.includes(opts.where.userId as number) && opts.where.groupId === 1) {
         return { id: 1 } as GroupMember;
       }
       return null;
@@ -128,17 +133,23 @@ describe('TasksService', () => {
     getRoles: jest.fn(async (userId: number) => {
       if (userId === 1) return [ROLE_CODE.REPAIR_LEADER];
       if (userId === 2) return [ROLE_CODE.CONTRACTOR_LEADER];
+      if (userId === 3) return [ROLE_CODE.CONTRACTOR_WORKER];
+      if (userId === 4) return [ROLE_CODE.OWNER_SITE_REP, ROLE_CODE.SITE_LEADER];
       return [];
     }),
     hasRole: jest.fn(async (userId: number, role: string) => {
       if (userId === 1) return role === ROLE_CODE.REPAIR_LEADER;
       if (userId === 2) return role === ROLE_CODE.CONTRACTOR_LEADER;
+      if (userId === 3) return role === ROLE_CODE.CONTRACTOR_WORKER;
+      if (userId === 4) {
+        return role === ROLE_CODE.OWNER_SITE_REP || role === ROLE_CODE.SITE_LEADER;
+      }
       return false;
     }),
   };
   const chatService = {
     assertMember: jest.fn(async (groupId: number, userId: number) => {
-      if (groupId !== 1 || (userId !== 1 && userId !== 2)) {
+      if (groupId !== 1 || !GROUP_MEMBER_IDS.includes(userId)) {
         const { ForbiddenException } = require('@nestjs/common');
         throw new ForbiddenException('非群成员');
       }
@@ -502,6 +513,57 @@ describe('TasksService', () => {
     });
   });
 
+  describe('@面板：待填写工程量入口（单据③）', () => {
+    /** 建一张③并提交（进入签署/填写期）。 */
+    async function createSubmittedQuantity() {
+      const task = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.QUANTITY,
+          groupId: 1,
+        }),
+      );
+      await service.submitTask(task.id, 1);
+      return task;
+    }
+
+    it('外协员工（非③签署人）也能看到「待填写工程量」入口', async () => {
+      const task = await createSubmittedQuantity();
+
+      const panel = await service.getPanel(1, 3);
+      const fills = panel.todos.filter((t) => t.kind === 'FILL_SEGMENT');
+
+      expect(fills).toHaveLength(1);
+      expect(fills[0]).toMatchObject({
+        taskId: task.id,
+        taskType: TaskType.QUANTITY,
+        role: '', // 填段落不绑定单一角色（可填角色有多个）
+      });
+      // 外协员工不在 ③ 的签署角色集合里，所以没有 SIGN 待办——他此前只能从「我的」列表翻进来
+      expect(panel.todos.filter((t) => t.kind === 'SIGN')).toEqual([]);
+    });
+
+    it('写过段落后不再提示填写', async () => {
+      const task = await createSubmittedQuantity();
+      await service.upsertSegment(task.id, 3, '2 号泵体已检修完毕');
+
+      const panel = await service.getPanel(1, 3);
+
+      expect(panel.todos.filter((t) => t.kind === 'FILL_SEGMENT')).toEqual([]);
+    });
+
+    it('签署待办带 kind=SIGN（回归）', async () => {
+      const task = await createSubmittedQuantity();
+
+      // userId 2 = 外协负责人，是 ③ 的签署人
+      const panel = await service.getPanel(1, 2);
+      const signs = panel.todos.filter((t) => t.kind === 'SIGN');
+
+      expect(signs.map((t) => t.role)).toEqual([ROLE_CODE.CONTRACTOR_LEADER]);
+      expect(signs[0].taskId).toBe(task.id);
+    });
+  });
+
   describe('单据③ 分段越权双重拦截', () => {
     it('作者可增改自己的段落', async () => {
       const dto = Object.assign(new CreateTaskDto(), {
@@ -530,6 +592,35 @@ describe('TasksService', () => {
     it('签名图上传返回 key', async () => {
       const res = await service.uploadSignature(1, Buffer.from('png'), 'png');
       expect(res.key).toBeTruthy();
+    });
+
+    it('兼任多角色：一次签署按角色各存一行，签署链随之一并推进', async () => {
+      const task = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), { type: TaskType.TASK, groupId: 1 }),
+      );
+      await service.submitTask(task.id, 1);
+
+      // 外协负责人由 user 2 签，此时链走到「业主现场代表」
+      await service.signTask(task.id, 2, {
+        role: ROLE_CODE.CONTRACTOR_LEADER,
+        imageKey: 'k2',
+      });
+      // user 4 兼任 业主代表 + 现场负责人：服务端从库里取其在本单的全部签署角色一并覆盖
+      const sigs = await service.signTask(task.id, 4, {
+        role: ROLE_CODE.OWNER_SITE_REP,
+        imageKey: 'k4',
+      });
+
+      expect(sigs.map((s) => s.role).sort()).toEqual([
+        ROLE_CODE.OWNER_SITE_REP,
+        ROLE_CODE.SITE_LEADER,
+      ]);
+
+      const detail = await service.getDetail(task.id, 1);
+      // 一人两角色 → 两行，加上外协负责人共三行，签署齐备判定才成立
+      expect(detail.signatures).toHaveLength(3);
+      expect(detail.task.status).toBe(TaskStatus.COMPLETED);
     });
   });
 });
