@@ -2,7 +2,6 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { TasksService } from './tasks.service';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment } from '../domain/attachment.entity';
@@ -28,7 +27,6 @@ describe('TasksService', () => {
   let service: TasksService;
 
   const orders = new Map<number, Task>();
-  const steps: ApprovalStep[] = [];
   const signatures: Signature[] = [];
   const segments: TaskSegment[] = [];
   const attachments: Attachment[] = [];
@@ -57,29 +55,6 @@ describe('TasksService', () => {
       where: jest.fn().mockReturnThis(),
       getCount: jest.fn(async () => 0),
     })),
-  };
-  const stepsRepo = {
-    create: jest.fn((d: Partial<ApprovalStep>) => ({ id: 0, ...d } as ApprovalStep)),
-    save: jest.fn(async (s: ApprovalStep | ApprovalStep[]) => {
-      const list = Array.isArray(s) ? s : [s];
-      for (const step of list) {
-        if (!step.id) step.id = steps.length + 1;
-        if (!steps.some((x) => x.id === step.id)) steps.push(step);
-      }
-      return s;
-    }),
-    find: jest.fn(async (opts: { where: Record<string, unknown>; task?: unknown }) => {
-      const list = steps.filter((s) =>
-        Object.entries(opts.where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v),
-      );
-      return list.sort((a, b) => a.seq - b.seq);
-    }),
-    count: jest.fn(async (opts: { where: Record<string, unknown> }) =>
-      steps.filter((s) =>
-        Object.entries(opts.where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v),
-      ).length,
-    ),
-    update: jest.fn(async () => ({ affected: 1 })),
   };
   const signaturesRepo = {
     create: jest.fn((d: Partial<Signature>) => ({ id: 0, ...d } as Signature)),
@@ -182,7 +157,6 @@ describe('TasksService', () => {
 
   beforeEach(async () => {
     orders.clear();
-    steps.length = 0;
     signatures.length = 0;
     segments.length = 0;
     attachments.length = 0;
@@ -194,7 +168,6 @@ describe('TasksService', () => {
         TasksService,
         TaskEngineService,
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
-        { provide: getRepositoryToken(ApprovalStep), useValue: stepsRepo },
         { provide: getRepositoryToken(Signature), useValue: signaturesRepo },
         { provide: getRepositoryToken(TaskSegment), useValue: segmentsRepo },
         { provide: getRepositoryToken(Attachment), useValue: attachmentsRepo },
@@ -255,6 +228,125 @@ describe('TasksService', () => {
       });
       // userId 2 是群成员但角色为外协负责人，非班长。
       await expect(service.createTask(2, dto)).rejects.toThrow('仅维修班长');
+    });
+  });
+
+  describe('单据① 详情审批链（引擎投影，不落库）', () => {
+    it('提交后详情返回 4 个待办节点，形状与旧 approval_steps 一致', async () => {
+      const dto = Object.assign(new CreateTaskDto(), {
+        type: TaskType.APPROVAL,
+        groupId: 1,
+        taskName: '设备维修',
+        amountEstimate: 10000,
+      });
+      const task = await service.createTask(1, dto);
+      await service.submitTask(task.id, 1);
+
+      const detail = await service.getDetail(task.id, 1);
+
+      expect(detail.steps).toHaveLength(4);
+      expect(detail.steps.map((s) => s.stepRole)).toEqual([
+        ROLE_CODE.DEPT_MANAGER_SUPERVISING,
+        ROLE_CODE.DEPT_MANAGER_CONTRACT,
+        ROLE_CODE.VP_SUPERVISING,
+        ROLE_CODE.VP_CONTRACT,
+      ]);
+      expect(detail.steps.every((s) => s.action === 'PENDING')).toBe(true);
+      // 列表 key 唯一（PC 端 Table rowKey="id"）
+      expect(detail.steps.map((s) => s.id)).toEqual([1, 2, 3, 4]);
+      expect(detail.steps[0]).toMatchObject({ taskId: task.id, seq: 0, assigneeId: null });
+    });
+
+    it('②③④ 详情不返回审批链（签署节点不作为审批链暴露）', async () => {
+      const dto = Object.assign(new CreateTaskDto(), {
+        type: TaskType.TASK,
+        groupId: 1,
+      });
+      const task = await service.createTask(1, dto);
+      await service.submitTask(task.id, 1);
+
+      const detail = await service.getDetail(task.id, 1);
+
+      expect(detail.steps).toEqual([]);
+    });
+  });
+
+  describe('上下游链路展示', () => {
+    it('① 无上游、下游指向 ②；② 有上游 ①', async () => {
+      const parent = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.APPROVAL,
+          groupId: 1,
+          taskName: '设备维修',
+          amountEstimate: 10000,
+        }),
+      );
+      const child = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: parent.id,
+        }),
+      );
+
+      const parentDetail = await service.getDetail(parent.id, 1);
+      expect(parentDetail.upstream).toBeNull();
+      expect(parentDetail.downstream).toEqual([
+        {
+          id: child.id,
+          type: TaskType.TASK,
+          orderNo: child.orderNo,
+          taskName: '设备维修', // ② 从上游继承任务名称
+          status: child.status,
+        },
+      ]);
+
+      const childDetail = await service.getDetail(child.id, 1);
+      expect(childDetail.upstream).toMatchObject({
+        id: parent.id,
+        type: TaskType.APPROVAL,
+        taskName: '设备维修',
+      });
+      expect(childDetail.downstream).toEqual([]);
+    });
+
+    it('无上下游时为空（B 线 ② 无上游 ①）', async () => {
+      const task = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+        }),
+      );
+
+      const detail = await service.getDetail(task.id, 1);
+      expect(detail.upstream).toBeNull();
+      expect(detail.downstream).toEqual([]);
+    });
+
+    it('跨群 parentId 不暴露上游（避免越权）', async () => {
+      const foreign = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.APPROVAL,
+          groupId: 1,
+        }),
+      );
+      const child = await service.createTask(
+        1,
+        Object.assign(new CreateTaskDto(), {
+          type: TaskType.TASK,
+          groupId: 1,
+          parentId: foreign.id,
+        }),
+      );
+      // 模拟异常数据：上游被改到别群
+      orders.get(foreign.id)!.groupId = 2;
+
+      const detail = await service.getDetail(child.id, 1);
+      expect(detail.upstream).toBeNull();
     });
   });
 

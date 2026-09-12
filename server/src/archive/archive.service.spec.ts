@@ -4,7 +4,6 @@ import { ArchiveService } from './archive.service';
 import { PdfRendererService } from './pdf-renderer.service';
 import { StorageService } from '../chat/storage.service';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
-import { ApprovalStep } from '../domain/approval-step.entity';
 import { FlowEngineService } from '../flow/flow-engine.service';
 import { createFlowEngineHarness } from '../flow/flow-engine.test-harness';
 
@@ -22,7 +21,6 @@ describe('ArchiveService', () => {
   let service: ArchiveService;
 
   let task: Task;
-  const steps: ApprovalStep[] = [];
   const signatures: Signature[] = [];
   const segments: TaskSegment[] = [];
   const attachments: Attachment[] = [];
@@ -38,7 +36,6 @@ describe('ArchiveService', () => {
       return o;
     }),
   };
-  const stepsRepo = { find: jest.fn(async () => steps) };
   const signaturesRepo = { find: jest.fn(async () => signatures) };
   const segmentsRepo = { find: jest.fn(async () => segments) };
   const attachmentsRepo = { find: jest.fn(async () => attachments) };
@@ -92,7 +89,6 @@ describe('ArchiveService', () => {
       updatedAt: new Date(),
     } as Task;
 
-    steps.length = 0;
     signatures.length = 0;
     segments.length = 0;
     attachments.length = 0;
@@ -104,7 +100,6 @@ describe('ArchiveService', () => {
       providers: [
         ArchiveService,
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
-        { provide: getRepositoryToken(ApprovalStep), useValue: stepsRepo },
         { provide: FlowEngineService, useValue: flow.engine },
         { provide: getRepositoryToken(Signature), useValue: signaturesRepo },
         { provide: getRepositoryToken(TaskSegment), useValue: segmentsRepo },

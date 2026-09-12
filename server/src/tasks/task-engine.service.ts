@@ -6,7 +6,6 @@ import {
   TaskStatus,
   TaskType,
 } from '../domain/task.entity';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Config } from '../domain/config.entity';
@@ -82,8 +81,6 @@ export class TaskEngineService {
   constructor(
     @InjectRepository(Task)
     private readonly tasksRepository: Repository<Task>,
-    @InjectRepository(ApprovalStep)
-    private readonly stepsRepository: Repository<ApprovalStep>,
     @InjectRepository(Signature)
     private readonly signaturesRepository: Repository<Signature>,
     @InjectRepository(TaskSegment)
@@ -117,8 +114,8 @@ export class TaskEngineService {
 
   /**
    * 提交工单：草稿 → 审批/签署中。
-   * 单据①按金额分支生成审批链并落 ApprovalStep；
-   * 单据②③④生成签署节点（不落 step，签名由 Signature 收集）。
+   * 单据①由流程引擎按金额分支启动审批链（待办落在 `flow_tasks`）；
+   * 单据②③④由引擎生成签署节点（签名由 Signature 收集）。
    */
   async submitTask(taskId: number, operatorId: number): Promise<Task> {
     const task = await this.mustGetTask(taskId);
@@ -151,11 +148,7 @@ export class TaskEngineService {
     }
 
     task.status = TaskStatus.IN_PROGRESS;
-    const saved = await this.tasksRepository.save(task);
-    if (task.type === TaskType.APPROVAL) {
-      await this.syncApprovalSteps(saved);
-    }
-    return saved;
+    return this.tasksRepository.save(task);
   }
 
   // ---------------------------------------------------------------- 审批
@@ -208,9 +201,7 @@ export class TaskEngineService {
       task.status = TaskStatus.IN_PROGRESS;
     }
 
-    const saved = await this.tasksRepository.save(task);
-    await this.syncApprovalSteps(saved);
-    return saved;
+    return this.tasksRepository.save(task);
   }
 
   // ---------------------------------------------------------------- 撤回
@@ -233,20 +224,10 @@ export class TaskEngineService {
       }
       await this.flowEngine.cancelByBusinessId(businessIdOf(task.id));
       task.status = TaskStatus.DRAFT;
-      const saved = await this.tasksRepository.save(task);
-      await this.syncApprovalSteps(saved);
-      return saved;
+      return this.tasksRepository.save(task);
     }
 
-    // 单据②③④ 仍走签名集合（ticket 08 迁移）。
-    const actedCount = await this.stepsRepository.count({
-      where: { taskId: task.id, action: ApprovalAction.PENDING },
-    });
-    const totalSteps = await this.stepsRepository.count({ where: { taskId: task.id } });
-    if (totalSteps > 0 && actedCount !== totalSteps) {
-      throw new BadRequestException('已有审批动作，不可撤回');
-    }
-
+    // 单据②③④ 不产生审批节点，发起人可自由撤回；已签名字由 Signature 单独留存。
     task.status = TaskStatus.DRAFT;
     return this.tasksRepository.save(task);
   }
@@ -417,60 +398,6 @@ export class TaskEngineService {
       throw new NotFoundException('工单不存在');
     }
     return task;
-  }
-
-  /**
-   * 把引擎里的流程状态投影回 `approval_steps`，供详情展示与 PDF 存档读取。
-   *
-   * 引擎是唯一真相，本表只是投影：每次流转后整表重建。
-   * 节点按定义快照的 seq 排序；有待办 = PENDING，有历史 = APPROVED/REJECTED；
-   * 历史中「驳回作废」的记录（无办理人）也落成 REJECTED，与真实办理区分。
-   */
-  private async syncApprovalSteps(task: Task): Promise<void> {
-    const view = await this.flowEngine.describe(businessIdOf(task.id));
-    await this.stepsRepository.delete({ taskId: task.id });
-    if (!view) return;
-
-    const { snapshot, tasks, history } = view;
-    const nodes = [...snapshot.nodes]
-      .filter((n) => n.nodeType === NODE_TYPE.MIDDLE)
-      .sort((a, b) => a.seq - b.seq);
-
-    const rows = nodes.map((node, index) => {
-      const pending = tasks.find((t) => t.nodeCode === node.nodeCode);
-      const done = history.find((h) => h.nodeCode === node.nodeCode);
-      let action = ApprovalAction.PENDING;
-      let assigneeId: number | null = null;
-      let comment: string | null = null;
-      let actedAt: Date | null = null;
-
-      if (done) {
-        action =
-          done.skipType === 'PASS' ? ApprovalAction.APPROVED : ApprovalAction.REJECTED;
-        assigneeId = done.approverId;
-        comment = done.message;
-        actedAt = done.updatedAt ?? null;
-      } else if (pending) {
-        assigneeId = pending.assigneeId ?? null;
-      } else if (view.instance.flowStatus === FlowStatus.REJECTED) {
-        // 整单被驳回：尚未到达的节点一律作废（沿用既有「剩余节点作废」语义）。
-        action = ApprovalAction.REJECTED;
-      }
-
-      return this.stepsRepository.create({
-        taskId: task.id,
-        stepRole: node.permissionFlag ?? '',
-        seq: index,
-        assigneeId,
-        comment,
-        actedAt,
-        action,
-      });
-    });
-
-    if (rows.length > 0) {
-      await this.stepsRepository.save(rows);
-    }
   }
 
   private signRolesFor(task: Task): RoleCode[] {

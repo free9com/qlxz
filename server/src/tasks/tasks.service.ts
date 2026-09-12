@@ -8,7 +8,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
 import { Project } from '../domain/project.entity';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment, AttachmentKind } from '../domain/attachment.entity';
@@ -20,7 +19,13 @@ import { MessageType } from '../domain/message.entity';
 import { UsersService } from '../users/users.service';
 import { ChatService } from '../chat/chat.service';
 import { StorageService } from '../chat/storage.service';
-import { TaskEngineService } from './task-engine.service';
+import { businessIdOf, TaskEngineService } from './task-engine.service';
+import { FlowEngineService } from '../flow/flow-engine.service';
+import {
+  ApprovalStepView,
+  currentPendingStep,
+  projectApprovalSteps,
+} from './approval-steps.view';
 import { WatermarkService } from './watermark.service';
 import { ArchiveService } from '../archive/archive.service';
 import { rolesForType } from './workflow.definition';
@@ -100,14 +105,30 @@ const ACTIVE_STATUSES: readonly TaskStatus[] = [
 /** 历史工单：已完成 / 已归档。 */
 const HISTORY_STATUSES: readonly TaskStatus[] = [TaskStatus.COMPLETED, TaskStatus.ARCHIVED];
 
-/** 单据详情（含审批链/签名/分段/附件/外协单位）。 */
+/**
+ * 单据链路上的相邻单据摘要（上游 / 下游）。
+ * `parent_id` 串联 A 线 ①→②→③→④ 与 B 线 ②→③→④；只暴露可跳转所需的标识信息。
+ */
+export interface TaskLineageItem {
+  id: number;
+  type: TaskType;
+  orderNo: string;
+  taskName: string;
+  status: TaskStatus;
+}
+
+/** 单据详情（含审批链/签名/分段/附件/外协单位/上下游链路）。 */
 export interface TaskDetail {
   task: Task;
-  steps: ApprovalStep[];
+  steps: ApprovalStepView[];
   signatures: Signature[];
   segments: TaskSegment[];
   attachments: Attachment[];
   company: Company | null;
+  /** 上游单据（承接来源）；无上游时为 null（如 A 线的 ①、B 线的 ②）。 */
+  upstream: TaskLineageItem | null;
+  /** 下游单据（由本单承接产生的下一环）；可能为空或不止一条。 */
+  downstream: TaskLineageItem[];
 }
 
 @Injectable()
@@ -115,8 +136,6 @@ export class TasksService {
   constructor(
     @InjectRepository(Task)
     private readonly tasksRepository: Repository<Task>,
-    @InjectRepository(ApprovalStep)
-    private readonly stepsRepository: Repository<ApprovalStep>,
     @InjectRepository(Signature)
     private readonly signaturesRepository: Repository<Signature>,
     @InjectRepository(TaskSegment)
@@ -135,6 +154,7 @@ export class TasksService {
     private readonly chatService: ChatService,
     private readonly storageService: StorageService,
     private readonly engine: TaskEngineService,
+    private readonly flowEngine: FlowEngineService,
     private readonly watermarkService: WatermarkService,
     private readonly archiveService: ArchiveService,
   ) {}
@@ -188,11 +208,7 @@ export class TasksService {
 
     for (const task of inProgress) {
       if (task.type === TaskType.APPROVAL) {
-        const pending = await this.stepsRepository.find({
-          where: { taskId: task.id, action: ApprovalAction.PENDING },
-          order: { seq: 'ASC' },
-        });
-        const current = pending[0];
+        const current = currentPendingStep(await this.approvalStepsOf(task));
         if (current && roleSet.has(current.stepRole as RoleCode)) {
           todos.push(this.toTodo(task, current.stepRole));
         }
@@ -224,6 +240,15 @@ export class TasksService {
       status: task.status,
       role,
     };
+  }
+
+  /**
+   * 工单的审批节点视图（单据①）。由流程引擎现场投影，不落库。
+   * 无引擎实例（历史工单 / 非审批单）时返回空数组。
+   */
+  private async approvalStepsOf(task: Task): Promise<ApprovalStepView[]> {
+    const view = await this.flowEngine.describe(businessIdOf(task.id));
+    return projectApprovalSteps(task.id, task.type, view);
   }
 
   // ---------------------------------------------------------------- 创建/查询
@@ -290,17 +315,59 @@ export class TasksService {
     const task = await this.mustGetTask(taskId);
     await this.assertMember(task.groupId, userId);
 
-    const [steps, signatures, segments, attachments] = await Promise.all([
-      this.stepsRepository.find({ where: { taskId }, order: { seq: 'ASC' } }),
-      this.signaturesRepository.find({ where: { taskId }, order: { signedAt: 'ASC' } }),
-      this.segmentsRepository.find({ where: { taskId }, order: { seq: 'ASC', id: 'ASC' } }),
-      this.attachmentsRepository.find({ where: { taskId }, order: { id: 'ASC' } }),
-    ]);
+    const [steps, signatures, segments, attachments, upstream, downstream] =
+      await Promise.all([
+        this.approvalStepsOf(task),
+        this.signaturesRepository.find({ where: { taskId }, order: { signedAt: 'ASC' } }),
+        this.segmentsRepository.find({ where: { taskId }, order: { seq: 'ASC', id: 'ASC' } }),
+        this.attachmentsRepository.find({ where: { taskId }, order: { id: 'ASC' } }),
+        this.upstreamOf(task),
+        this.downstreamOf(task),
+      ]);
     const company = task.companyId
       ? await this.companiesRepository.findOne({ where: { id: task.companyId } })
       : null;
 
-    return { task, steps, signatures, segments, attachments, company };
+    return {
+      task,
+      steps,
+      signatures,
+      segments,
+      attachments,
+      company,
+      upstream,
+      downstream,
+    };
+  }
+
+  /**
+   * 上游单据摘要。仅在同群内返回——链路本应由「同群内从上游生成下游」建立，
+   * 若 `parent_id` 跨群（异常数据）则不暴露，避免越权看到别的群的单据编号。
+   */
+  private async upstreamOf(task: Task): Promise<TaskLineageItem | null> {
+    if (task.parentId == null) return null;
+    const parent = await this.tasksRepository.findOne({ where: { id: task.parentId } });
+    if (!parent || parent.groupId !== task.groupId) return null;
+    return this.toLineage(parent);
+  }
+
+  /** 下游单据摘要（可能多条），口径同上：只取同群。 */
+  private async downstreamOf(task: Task): Promise<TaskLineageItem[]> {
+    const children = await this.tasksRepository.find({
+      where: { parentId: task.id },
+      order: { id: 'ASC' },
+    });
+    return children.filter((c) => c.groupId === task.groupId).map((c) => this.toLineage(c));
+  }
+
+  private toLineage(task: Task): TaskLineageItem {
+    return {
+      id: task.id,
+      type: task.type,
+      orderNo: task.orderNo,
+      taskName: task.taskName,
+      status: task.status,
+    };
   }
 
   async listTasks(userId: number, query: { groupId?: number; type?: TaskType; status?: string }): Promise<Task[]> {
@@ -415,20 +482,10 @@ export class TasksService {
       return result;
     }
 
-    const [steps, signatures] = await Promise.all([
-      this.stepsRepository.find({
-        where: { taskId: In(inProgressIds), action: ApprovalAction.PENDING },
-        order: { seq: 'ASC' },
-      }),
-      this.signaturesRepository.find({ where: { taskId: In(inProgressIds) } }),
-    ]);
+    const signatures = await this.signaturesRepository.find({
+      where: { taskId: In(inProgressIds) },
+    });
 
-    const pendingStepOf = new Map<number, ApprovalStep>();
-    for (const step of steps) {
-      if (!pendingStepOf.has(step.taskId)) {
-        pendingStepOf.set(step.taskId, step);
-      }
-    }
     const sigsOf = new Map<number, Signature[]>();
     for (const sig of signatures) {
       const list = sigsOf.get(sig.taskId) ?? [];
@@ -441,7 +498,7 @@ export class TasksService {
         continue;
       }
       if (task.type === TaskType.APPROVAL) {
-        const current = pendingStepOf.get(task.id);
+        const current = currentPendingStep(await this.approvalStepsOf(task));
         if (current && roleSet.has(current.stepRole as RoleCode)) {
           result.set(task.id, current.stepRole);
         }

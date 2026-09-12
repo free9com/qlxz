@@ -65,6 +65,24 @@ export class FlowTask {
   })
   flowStatus!: string;
 
+  /** 上次催办时间（超时 24 小时 / 48 小时各催办一次）。 */
+  @Column({
+    name: 'reminded_at',
+    type: 'datetime',
+    nullable: true,
+    comment: '上次催办时间（超时 24 小时 / 48 小时各催办一次）',
+  })
+  remindedAt!: Date | null;
+
+  /** 已催办次数（0/1/2，最多两次）。 */
+  @Column({
+    name: 'remind_count',
+    type: 'int',
+    default: 0,
+    comment: '已催办次数（最多 2 次）',
+  })
+  remindCount!: number;
+
   @CreateDateColumn({ name: 'created_at', comment: '任务生成时间' })
   createdAt!: Date;
 

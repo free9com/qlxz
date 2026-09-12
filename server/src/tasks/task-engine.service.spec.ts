@@ -1,8 +1,12 @@
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { TaskEngineService, DEFAULT_FEE_THRESHOLD } from './task-engine.service';
+import {
+  businessIdOf,
+  DEFAULT_FEE_THRESHOLD,
+  TaskEngineService,
+} from './task-engine.service';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
+import { ApprovalAction, projectApprovalSteps } from './approval-steps.view';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Config } from '../domain/config.entity';
@@ -15,7 +19,6 @@ describe('TaskEngineService', () => {
   const flow = createFlowEngineHarness();
 
   const orders = new Map<number, Task>();
-  const steps: ApprovalStep[] = [];
   const signatures: Signature[] = [];
   const segments: TaskSegment[] = [];
   let configRow: Config | null = null;
@@ -29,45 +32,6 @@ describe('TaskEngineService', () => {
     }),
     findOne: jest.fn(async (opts: { where: { id: number } }) => orders.get(opts.where.id) ?? null),
     update: jest.fn(async () => ({ affected: 1 })),
-  };
-  const stepsRepo = {
-    create: jest.fn((d: Partial<ApprovalStep>) => ({ id: 0, ...d } as ApprovalStep)),
-    save: jest.fn(async (s: ApprovalStep | ApprovalStep[]) => {
-      const list = Array.isArray(s) ? s : [s];
-      for (const step of list) {
-        if (!step.id) step.id = steps.length + 1;
-        if (!steps.some((x) => x.id === step.id)) steps.push(step);
-      }
-      return s;
-    }),
-    find: jest.fn(async (opts: { where: { taskId: number; action: ApprovalAction }; order: { seq: 'ASC' } }) =>
-      steps
-        .filter((s) => s.taskId === opts.where.taskId && s.action === opts.where.action)
-        .sort((a, b) => a.seq - b.seq),
-    ),
-    count: jest.fn(async (opts: { where: Record<string, unknown> }) =>
-      steps.filter((s) =>
-        Object.entries(opts.where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v),
-      ).length,
-    ),
-    update: jest.fn(async (where: Record<string, unknown>, set: Partial<ApprovalStep>) => {
-      for (const s of steps) {
-        if (Object.entries(where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v)) {
-          Object.assign(s, set);
-        }
-      }
-      return { affected: 1 };
-    }),
-    // syncApprovalSteps 每次流转后整表重建投影，需要 delete。
-    delete: jest.fn(async (where: Record<string, unknown>) => {
-      for (let i = steps.length - 1; i >= 0; i -= 1) {
-        const s = steps[i];
-        if (Object.entries(where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v)) {
-          steps.splice(i, 1);
-        }
-      }
-      return { affected: 0 };
-    }),
   };
   const signaturesRepo = {
     create: jest.fn((d: Partial<Signature>) => ({ id: 0, ...d } as Signature)),
@@ -109,7 +73,6 @@ describe('TaskEngineService', () => {
 
   beforeEach(async () => {
     orders.clear();
-    steps.length = 0;
     signatures.length = 0;
     segments.length = 0;
     configRow = null;
@@ -120,7 +83,6 @@ describe('TaskEngineService', () => {
       providers: [
         TaskEngineService,
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
-        { provide: getRepositoryToken(ApprovalStep), useValue: stepsRepo },
         { provide: getRepositoryToken(Signature), useValue: signaturesRepo },
         { provide: getRepositoryToken(TaskSegment), useValue: segmentsRepo },
         { provide: getRepositoryToken(Config), useValue: configRepo },
@@ -203,7 +165,7 @@ describe('TaskEngineService', () => {
       const submitted = await submitAndReturn(task);
 
       expect(submitted.status).toBe(TaskStatus.IN_PROGRESS);
-      const chain = steps.filter((s) => s.taskId === task.id).sort((a, b) => a.seq - b.seq);
+      const chain = await stepsOf(task.id);
       expect(chain.map((s) => s.stepRole)).toEqual([
         ROLE_CODE.DEPT_MANAGER_SUPERVISING,
         ROLE_CODE.DEPT_MANAGER_CONTRACT,
@@ -237,7 +199,7 @@ describe('TaskEngineService', () => {
     it('生成 主管经理→合同经理→分管领导→总经理 链', async () => {
       const task = await createApprovalOrder(60000);
       await service.submitTask(task.id, 1);
-      const chain = steps.filter((s) => s.taskId === task.id).sort((a, b) => a.seq - b.seq);
+      const chain = await stepsOf(task.id);
       expect(chain.map((s) => s.stepRole)).toEqual([
         ROLE_CODE.DEPT_MANAGER_SUPERVISING,
         ROLE_CODE.DEPT_MANAGER_CONTRACT,
@@ -250,11 +212,20 @@ describe('TaskEngineService', () => {
       configRow = { key: 'fee_threshold', value: '100000' } as Config;
       const task = await createApprovalOrder(60000);
       await service.submitTask(task.id, 1);
-      const chain = steps.filter((s) => s.taskId === task.id).sort((a, b) => a.seq - b.seq);
+      const chain = await stepsOf(task.id);
       expect(chain[2].stepRole).toBe(ROLE_CODE.VP_SUPERVISING);
       expect(chain[3].stepRole).toBe(ROLE_CODE.VP_CONTRACT);
     });
   });
+
+  /** 单据①的审批节点（与详情接口用同一函数；不再落库）。 */
+  async function stepsOf(taskId: number) {
+    return projectApprovalSteps(
+      taskId,
+      TaskType.APPROVAL,
+      await flow.engine.describe(businessIdOf(taskId)),
+    );
+  }
 
   describe('驳回与重提', () => {
     it('驳回后回到草稿态，剩余节点作废', async () => {
@@ -266,7 +237,9 @@ describe('TaskEngineService', () => {
       const updated = getOrder(task.id);
       expect(updated.status).toBe(TaskStatus.DRAFT);
       // 后两个节点被标记作废（REJECTED）
-      const rejected = steps.filter((s) => s.taskId === task.id && s.action === ApprovalAction.REJECTED);
+      const rejected = (await stepsOf(task.id)).filter(
+        (s) => s.action === ApprovalAction.REJECTED,
+      );
       expect(rejected.length).toBe(3);
     });
 
@@ -276,7 +249,9 @@ describe('TaskEngineService', () => {
       await service.approveStep(task.id, { operatorId: 10, role: ROLE_CODE.DEPT_MANAGER_SUPERVISING, approve: false });
 
       await service.submitTask(task.id, 1); // 重提
-      const pending = steps.filter((s) => s.taskId === task.id && s.action === ApprovalAction.PENDING);
+      const pending = (await stepsOf(task.id)).filter(
+        (s) => s.action === ApprovalAction.PENDING,
+      );
       expect(pending.length).toBe(4);
       expect(pending.map((s) => s.stepRole)).toEqual([
         ROLE_CODE.DEPT_MANAGER_SUPERVISING,
@@ -319,7 +294,13 @@ describe('TaskEngineService', () => {
         source: 'SCHEDULED',
       });
       await service.submitTask(task.id, 1);
-      expect(steps.filter((s) => s.taskId === task.id).length).toBe(0);
+      expect(
+        projectApprovalSteps(
+          task.id,
+          TaskType.TASK,
+          await flow.engine.describe(businessIdOf(task.id)),
+        ),
+      ).toHaveLength(0);
 
       await service.signTask(task.id, { operatorId: 20, role: ROLE_CODE.CONTRACTOR_LEADER, imageKey: 'k1' });
       await service.signTask(task.id, { operatorId: 21, role: ROLE_CODE.OWNER_SITE_REP, imageKey: 'k2' });

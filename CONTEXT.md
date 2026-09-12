@@ -294,5 +294,37 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
 - 验证：23 套件 / 269 测试通过，`tsc --noEmit` 通过；迁移 0025 已执行（8 个节点带上落位元数据）。
 - **尚未验证的部分**：真正的「新旧两路渲染逐字段一致」golden 对比还没做（需要真实字体 + 同一批 fixture 跑两遍 PDF 并比对）。当前只能保证装配层输出的 `ArchiveData` 结构不变；PDF 字节级回归建议在有样表可对照时补一个 golden 测试。
 
+### T10-10 · 催办载体迁至待办表（2026-09-12 完成）
+- 超时催办的「上次催办时间 / 已催次数」从 `approval_steps` 迁到 `flow_tasks`（新增 `reminded_at` / `remind_count`，迁移 `1723700000026`，守卫式）。规则不变：24h 第一次、48h 第二次、最多两次、未指派处理人跳过。
+- `NotificationService.checkReminders` / `sendDailySummary` 均改读 `flow_tasks`（`flowStatus=RUNNING`）；`ReminderResult.stepId` → `taskId`（无外部消费方）。`ScheduleModule` 的 `forFeature` 由 `ApprovalStep` 换成 `FlowTask`。
+- 「已办结不再催办」由表语义保证：办结即归档进 `flow_his_tasks` 并从 `flow_tasks` 删除。
+- **遗留（重要）**：引擎待办在生产代码里**从未解析到具体办理人**——`flowEngine.start()` 只在传 `participants` 时才把 `assigneeId` 落到待办，而 `TaskEngineService.submitTask` 不传（`participants` 仅出现在 spec 中）。改造前 `approval_steps.assignee_id` 也只在审批动作时写入、待办态同样为空，故行为一致、无回退；但**催办与每日摘要在真实数据下不会触发**。要生效需在提交时把「群内持有该节点角色的成员」作为 `participants` 传入（ticket 05 已具备该能力），属行为变更，待确认。
+
+### T10-11 · 存量回填（2026-09-12 跳过）
+- 前置检查确认无存量可迁：`approval_steps` **0 行**、`tasks` 中零条单据①、MySQL 仅 `qlxz` 一个 schema、`backup/*.sql` 九份转储也无审批数据。原因：07 之后该表已是引擎投影的读模型，且本库从未走过单据①审批。
+- 经确认**跳过**，直接执行 12。若将来确有环境存有旧版 `approval_steps`，需先补回填再执行 027。
+
+### T10-12 · 下线旧审批节点表（2026-09-12 完成）
+- **审批数据只剩一套真相**。删除 `approval_steps` 实体与表（迁移 `1723700000027`，守卫式 DROP；`down()` 按 000+002+009+010 的规范形状重建 12 列空表，**已实测 revert → run 往返可用**）。
+- 读点改为**引擎现场投影**：新增 `server/src/tasks/approval-steps.view.ts`（`ApprovalAction` / `ApprovalStepView` / `projectApprovalSteps` / `currentPendingStep`）。`TaskDetail.steps` 字段形状与改造前逐字一致（`id/taskId/stepRole/seq/assigneeId/action/comment/actedAt/remindedAt/remindCount/createdAt/updatedAt`），**前端零改动**；`id` 改为按链序 1 起，比旧的自增 id 更稳定（PC 端 `Table rowKey="id"`）。
+- 4 处读点改投影：详情、@面板待办、面板待办映射、PDF 装配（09 已改读引擎，本次仅删掉冗余查询）。
+- **按单据类型设门禁**：审批链只属于单据①；②③④ 是承接上游数据的**下游单据**，其引擎流程是签署链（节点同为 MIDDLE），投影返回空数组——与改造前「只有 ① 会写 `approval_steps`」一致。未设该门禁会让 PC 端给 ②③④ 凭空渲染出「审批链」卡片。
+- 写入路径 `syncApprovalSteps` 整段删除；顺带删掉 `withdrawTask` 里 ②③④ 分支的 `totalSteps/actedCount` 死门禁（②③④ 从不写该表、`totalSteps` 恒 0，`git show` 确认改造前即如此，删除行为不变）。**刻意未**移植为引擎历史判定——那会引入「②③④ 签署后不可撤回」的行为变更。
+- 旧常量清理：移除已死的 `APPROVAL_CHAIN_BELOW/ABOVE` / `approvalChainForAmount` / `ApprovalNode`；`flow-definitions.seed.spec.ts` 的等价锁期望改为字面量。`SIGN_ROLES_*` / `rolesForType()` **仍在用**（`signRolesFor` 校验、@面板待签），保留待签署链也迁引擎后再删。
+- 验证：`tsc --noEmit` 0 error；24 套件 / 288 测试（新增 `approval-steps.view.spec.ts` 11 条契约断言 + `tasks.service.spec.ts` 2 条详情断言）；`npm run build` 成功；构建产物在 3100 端口启动冒烟 `/health` 200、无 DI 报错。
+- **待人工**：后台与小程序的关键流程手工冒烟（本库无单据①，且 `admin` 不在任何工作群、仅 `PROJECT_ADMIN` 角色）。
+
+### 单据链路展示 · 上下游跳转（2026-09-12 完成）
+- 背景：`parent_id` 串联 A 线 ①→②→③→④ 与 B 线 ②→③→④，但此前**详情页没有任何上下游入口**。
+- `TaskDetail` 新增 `upstream`（单个，null 表示无上游）/ `downstream`（可能多条），摘要只含 `id/type/orderNo/taskName/status`；**仅同群返回**（防跨群 `parent_id` 越权看到别群单据编号）。
+- 小程序：详情页新增「单据链路」卡片（上游/下游各一行，点击 `navigateTo` 跳详情）；PC：`TaskDetail.tsx` 新增同名卡片，点击 `navigate('/tasks/:id')`。
+- **PDF 未加**：版式硬约束为 1:1 沿用纸质样表，样表无「上游/下游单据」栏，故只做详情页。
+- 验证：后端全量 288 测试（新增 3 条链路用例：①→② 双向、B 线无上游、跨群不暴露）；PC `npm run build` 全绿。
+
+### 遗留 · ②③④ 的「从上游继承数据」链路未打通（重要）
+- 现状：后端 `TasksService.createTask` 已实现按 `parentId` 继承——**外协单位（②③④）**、**合同编号 + 任务名称（仅②）**；但**全代码库无任何入口传 `parentId`**（小程序 `chat.js` 发起面板只传 `groupId`/`type`；`task-form.js` 会读 `options.parentId` 却无人写入）。因此 A 线实际 `parent_id` 恒为 null，**继承从不触发**——① 通过后班长发起 ② 会得到一张空白单据，与 Q19「外协单位信息从上游单据自动继承」不符。
+- 已确认的后续范围（用户 2026-09-12）：① 在详情页加「从上游生成下游单据」入口（带 `parentId` 跳表单页）；② 继承字段扩展为 **任务名称 / 类别 / 内容 / 现场位置 / 计划时间**；③ 金额估算与经办信息（部门 / 经办人 / 结算方式）是否继承待定。
+- 本次只做了链路**展示**，未触碰创建流程。
+
 ## 行动项（用户侧）
 1. 完成小程序企业认证 + 工信部备案（原始 ID `gh_d1ffdf155884`）

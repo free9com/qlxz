@@ -2,7 +2,6 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
-import { ApprovalStep } from '../domain/approval-step.entity';
 import { businessIdOf } from '../tasks/task-engine.service';
 import { FlowEngineService } from '../flow/flow-engine.service';
 import { NODE_TYPE } from '../flow/flow-node.entity';
@@ -28,8 +27,6 @@ export class ArchiveService {
   constructor(
     @InjectRepository(Task)
     private readonly tasksRepository: Repository<Task>,
-    @InjectRepository(ApprovalStep)
-    private readonly stepsRepository: Repository<ApprovalStep>,
     @InjectRepository(Signature)
     private readonly signaturesRepository: Repository<Signature>,
     @InjectRepository(TaskSegment)
@@ -85,8 +82,7 @@ export class ArchiveService {
   // ---------------------------------------------------------------- 数据聚合
 
   private async buildArchiveData(task: Task): Promise<ArchiveData> {
-    const [steps, signatures, segments, attachments] = await Promise.all([
-      this.stepsRepository.find({ where: { taskId: task.id }, order: { seq: 'ASC' } }),
+    const [signatures, segments, attachments] = await Promise.all([
       this.signaturesRepository.find({ where: { taskId: task.id }, order: { signedAt: 'ASC' } }),
       this.segmentsRepository.find({ where: { taskId: task.id }, order: { seq: 'ASC', id: 'ASC' } }),
       this.attachmentsRepository.find({ where: { taskId: task.id }, order: { id: 'ASC' } }),
@@ -97,7 +93,6 @@ export class ArchiveService {
     const userIds = new Set<number>();
     for (const s of signatures) userIds.add(s.userId);
     for (const ap of approvalRenders) if (ap.approverId) userIds.add(ap.approverId);
-    for (const st of steps) if (st.assigneeId) userIds.add(st.assigneeId);
     for (const seg of segments) userIds.add(seg.authorId);
     const users = await this.usersRepository.findByIds([...userIds]);
     const nameOf = new Map(users.map((u) => [u.id, u.name]));

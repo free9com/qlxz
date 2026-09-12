@@ -11,7 +11,6 @@ import { GroupReadState } from './group-read-state.entity';
 import { Message } from './message.entity';
 import { Task } from './task.entity';
 import { TaskSegment } from './task-segment.entity';
-import { ApprovalStep } from './approval-step.entity';
 import { Signature } from './signature.entity';
 import { Attachment } from './attachment.entity';
 import { ScheduledTaskTemplate } from './scheduled-task-template.entity';
@@ -39,7 +38,6 @@ import { Company } from './company.entity';
       Message,
       Task,
       TaskSegment,
-      ApprovalStep,
       Signature,
       Attachment,
       ScheduledTaskTemplate,

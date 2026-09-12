@@ -50,7 +50,17 @@ export default function TaskDetail() {
     return null;
   }
 
-  const { task, steps, signatures, segments, attachments, company } = detail;
+  // upstream/downstream 给默认值：后端老版本或异常响应时不至于白屏。
+  const {
+    task,
+    steps,
+    signatures,
+    segments,
+    attachments,
+    company,
+    upstream = null,
+    downstream = [],
+  } = detail;
 
   // 当前待审批节点（审批单的 PENDING 第一步）。
   const pendingStep = steps.find((s) => s.action === 'PENDING');
@@ -151,6 +161,29 @@ export default function TaskDetail() {
           <Descriptions.Item label="任务内容" span={3}>{task.taskContent || '-'}</Descriptions.Item>
         </Descriptions>
       </Card>
+
+      {(upstream || downstream.length > 0) && (
+        <Card title="单据链路" size="small" style={{ marginBottom: 16 }}>
+          {upstream && (
+            <div style={{ padding: '4px 0' }}>
+              <Tag>上游</Tag>
+              <Button type="link" size="small" onClick={() => navigate(`/tasks/${upstream.id}`)}>
+                {TASK_TYPE_LABELS[upstream.type]} {upstream.orderNo || '未编号'}
+              </Button>
+              <span style={{ color: '#999' }}>{TASK_STATUS_LABELS[upstream.status]}</span>
+            </div>
+          )}
+          {downstream.map((d) => (
+            <div key={d.id} style={{ padding: '4px 0' }}>
+              <Tag>下游</Tag>
+              <Button type="link" size="small" onClick={() => navigate(`/tasks/${d.id}`)}>
+                {TASK_TYPE_LABELS[d.type]} {d.orderNo || '未编号'}
+              </Button>
+              <span style={{ color: '#999' }}>{TASK_STATUS_LABELS[d.status]}</span>
+            </div>
+          ))}
+        </Card>
+      )}
 
       <Row gutter={16}>
         <Col span={12}>

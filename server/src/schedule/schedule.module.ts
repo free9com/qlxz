@@ -8,7 +8,7 @@ import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Role } from '../domain/role.entity';
 import { UserRole } from '../domain/user-role.entity';
-import { ApprovalStep } from '../domain/approval-step.entity';
+import { FlowTask } from '../flow/flow-task.entity';
 import { Project } from '../domain/project.entity';
 import { Contract } from '../domain/contract.entity';
 import { UsersModule } from '../users/users.module';
@@ -32,7 +32,8 @@ import { ScheduleController } from './schedule.controller';
       ScheduledTaskTemplate,
       ScheduledTaskReminder,
       ChatGroup,
-      ApprovalStep,
+      // 超时催办与每日摘要的载体（T10-10 由 approval_steps 迁入）。
+      FlowTask,
       // 开工前提醒：按群成员 + 角色筛选接收人。
       GroupMember,
       Role,

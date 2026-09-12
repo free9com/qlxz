@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Task } from '../domain/task.entity';
-import { ApprovalStep } from '../domain/approval-step.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment } from '../domain/attachment.entity';
@@ -28,7 +27,6 @@ import { TasksController } from './tasks.controller';
   imports: [
     TypeOrmModule.forFeature([
       Task,
-      ApprovalStep,
       Signature,
       TaskSegment,
       Attachment,

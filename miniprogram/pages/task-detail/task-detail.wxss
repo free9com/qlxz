@@ -188,3 +188,34 @@
   gap: 20rpx;
   margin-top: 20rpx;
 }
+
+/* 单据链路（上游/下游） */
+.lineage-row {
+  display: flex;
+  align-items: center;
+  padding: 14rpx 0;
+  font-size: 26rpx;
+  border-bottom: 1rpx solid #f0f1f5;
+}
+.lineage-row:last-child {
+  border-bottom: none;
+}
+.lineage-dir {
+  width: 84rpx;
+  flex-shrink: 0;
+  color: #8a8f99;
+}
+.lineage-type {
+  flex-shrink: 0;
+  margin-right: 16rpx;
+  color: #3b82f6;
+}
+.lineage-no {
+  flex: 1;
+  word-break: break-all;
+}
+.lineage-status {
+  flex-shrink: 0;
+  font-size: 24rpx;
+  color: #8a8f99;
+}

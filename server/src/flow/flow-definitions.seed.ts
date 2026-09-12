@@ -157,8 +157,9 @@ function signatureDefinition(
 /**
  * 默认流程定义（种子数据）。
  *
- * 与 `workflow.definition.ts` 里旧的 `APPROVAL_CHAIN_*` / `SIGN_ROLES_*` 常量一一对应，
- * 由 `flow-definitions.seed.spec.ts` 用测试锁住等价关系——切换引擎后业务语义不变。
+ * ① 的审批链语义（含顺序与角色）由 `flow-definitions.seed.spec.ts` 用测试锁住；
+ * ②③④ 的签署角色仍与 `workflow.definition.ts` 的 `SIGN_ROLES_*` 保持一致，
+ * 同一份 spec 也锁住这层等价关系——切换引擎后业务语义不变。
  *
  * 注意：金额阈值**不在这里**，仍从 `configs.fee_threshold` 读取；
  * ① 的两条链由调用方按金额选 flowCode（对应旧的 `approvalChainForAmount()`）。

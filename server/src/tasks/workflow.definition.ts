@@ -2,34 +2,16 @@ import { TaskType } from '../domain/task.entity';
 import { ROLE_CODE, RoleCode } from '../domain/role.entity';
 
 /**
- * 审批流节点定义。流程代码固化（无可视化编排引擎）。
- * role 为该节点要求的角色编码；assignee 由角色在提交/推进时解析为具体用户。
+ * 单据②③④ 的签署角色集合（流程代码固化）。
+ *
+ * 单据① 的审批链已完全交由流程引擎的定义承载
+ * （`flow/flow-definitions.seed.ts` 的 `TASK_APPROVAL_BELOW` / `TASK_APPROVAL_ABOVE`），
+ * 代码里不再保留一份常量副本——审批链的语义由 `flow-definitions.seed.spec.ts` 锁住。
+ *
+ * 下列签署角色集合仍是**在用**常量：`TaskEngineService.signRolesFor` 用它校验
+ * 签署角色是否合法，@面板也据此判断「待我签字」的角色。待签署链也改为从引擎定义
+ * 读取后，这些常量即可一并移除。
  */
-export interface ApprovalNode {
-  /** 节点要求的角色 */
-  role: RoleCode;
-  /** 节点顺序（从 0 起） */
-  seq: number;
-}
-
-/**
- * 单据①（任务审批单）审批链，按金额分支：
- * - < 阈值：主管部门经理 → 合同管理部门经理 → 主管部门副总 → 合同管理部门副总
- * - ≥ 阈值：主管部门经理 → 合同管理部门经理 → 分管领导 → 总经理
- */
-export const APPROVAL_CHAIN_BELOW: readonly ApprovalNode[] = [
-  { role: ROLE_CODE.DEPT_MANAGER_SUPERVISING, seq: 0 },
-  { role: ROLE_CODE.DEPT_MANAGER_CONTRACT, seq: 1 },
-  { role: ROLE_CODE.VP_SUPERVISING, seq: 2 },
-  { role: ROLE_CODE.VP_CONTRACT, seq: 3 },
-];
-
-export const APPROVAL_CHAIN_ABOVE: readonly ApprovalNode[] = [
-  { role: ROLE_CODE.DEPT_MANAGER_SUPERVISING, seq: 0 },
-  { role: ROLE_CODE.DEPT_MANAGER_CONTRACT, seq: 1 },
-  { role: ROLE_CODE.DIVISION_LEADER, seq: 2 },
-  { role: ROLE_CODE.GENERAL_MANAGER, seq: 3 },
-];
 
 /**
  * 签署节点（非审批链，收集签名即可，不串行推进）。
@@ -58,8 +40,8 @@ export const SIGN_ROLES_ACCEPTANCE: readonly RoleCode[] = [
 ];
 
 /**
- * 根据单据类型返回其审批/签署节点集合。
- * ①走审批链（金额分支在提交时判定）；②③④走签名收集。
+ * 根据单据类型返回其签署节点集合。
+ * ① 走审批链（金额分支由引擎按 flowCode 选定），不在此静态返回。
  */
 export function rolesForType(type: TaskType): readonly RoleCode[] {
   switch (type) {
@@ -70,20 +52,9 @@ export function rolesForType(type: TaskType): readonly RoleCode[] {
     case TaskType.ACCEPTANCE:
       return SIGN_ROLES_ACCEPTANCE;
     case TaskType.APPROVAL:
-      // 审批单节点依赖金额分支，不在此静态返回。
+      // 审批链由流程引擎定义承载，不在此静态返回。
       return [];
     default:
       return [];
   }
-}
-
-/**
- * 依据金额估算与阈值选择单据①审批链。
- */
-export function approvalChainForAmount(
-  amountEstimate: string | number | null,
-  threshold: number,
-): readonly ApprovalNode[] {
-  const amount = Number(amountEstimate ?? 0);
-  return amount >= threshold ? APPROVAL_CHAIN_ABOVE : APPROVAL_CHAIN_BELOW;
 }

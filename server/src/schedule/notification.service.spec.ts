@@ -4,7 +4,8 @@ import {
   NotificationService,
   UPCOMING_NOTIFY_ROLES,
 } from './notification.service';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
+import { FlowStatus } from '../flow/flow-instance.entity';
+import { FlowTask } from '../flow/flow-task.entity';
 import {
   ScheduledTaskReminder,
 } from '../domain/scheduled-task-reminder.entity';
@@ -38,7 +39,7 @@ function matchWhere<T extends object>(rows: T[], where?: Record<string, unknown>
 describe('NotificationService', () => {
   let service: NotificationService;
 
-  const steps = new Map<number, ApprovalStep>();
+  const flowTasks = new Map<number, FlowTask>();
   const orders = new Map<number, Task>();
   const reminders = new Map<number, ScheduledTaskReminder>();
   const members = new Map<number, GroupMember>();
@@ -46,15 +47,16 @@ describe('NotificationService', () => {
   const userRoles = new Map<number, UserRole>();
   let nextId = 1;
 
-  const stepsRepo = {
+  /** 引擎待办表：只按 where 精确匹配过滤（催办扫描读的是 flowStatus）。 */
+  const flowTasksRepo = {
     find: jest.fn(async (opts: { where: Record<string, unknown> }) =>
-      Array.from(steps.values()).filter((s) =>
-        Object.entries(opts.where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v),
+      Array.from(flowTasks.values()).filter((t) =>
+        Object.entries(opts.where).every(([k, v]) => (t as unknown as Record<string, unknown>)[k] === v),
       ),
     ),
-    save: jest.fn(async (s: ApprovalStep) => {
-      steps.set(s.id, s);
-      return s;
+    save: jest.fn(async (t: FlowTask) => {
+      flowTasks.set(t.id, t);
+      return t;
     }),
   };
   const tasksRepo = {
@@ -101,7 +103,7 @@ describe('NotificationService', () => {
   };
 
   beforeEach(async () => {
-    steps.clear();
+    flowTasks.clear();
     orders.clear();
     reminders.clear();
     members.clear();
@@ -113,7 +115,7 @@ describe('NotificationService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [
         NotificationService,
-        { provide: getRepositoryToken(ApprovalStep), useValue: stepsRepo },
+        { provide: getRepositoryToken(FlowTask), useValue: flowTasksRepo },
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
         { provide: getRepositoryToken(ScheduledTaskReminder), useValue: remindersRepo },
         { provide: getRepositoryToken(GroupMember), useValue: membersRepo },
@@ -126,20 +128,24 @@ describe('NotificationService', () => {
     service = moduleRef.get(NotificationService);
   });
 
-  function seedStep(overrides: Partial<ApprovalStep> = {}): ApprovalStep {
-    const s = {
+  /** 一条引擎待办（默认：刚生成、归属用户 10、未催办过）。 */
+  function seedFlowTask(overrides: Partial<FlowTask> = {}): FlowTask {
+    const t = {
       id: nextId++,
-      taskId: 1,
-      roleId: 1,
-      action: ApprovalAction.PENDING,
+      instanceId: 1,
+      definitionId: 1,
+      nodeCode: 'N1',
+      nodeType: 1,
+      permissionFlag: null,
       assigneeId: 10,
+      flowStatus: FlowStatus.RUNNING,
       remindCount: 0,
       remindedAt: null,
       createdAt: new Date(),
-    } as unknown as ApprovalStep;
-    Object.assign(s, overrides);
-    steps.set(s.id, s);
-    return s;
+    } as unknown as FlowTask;
+    Object.assign(t, overrides);
+    flowTasks.set(t.id, t);
+    return t;
   }
 
   /** 群成员（groupId 默认 1，见 seedTask）。 */
@@ -190,19 +196,21 @@ describe('NotificationService', () => {
   }
 
   describe('催办（模拟时钟）', () => {
-    it('超时 24h 催办一次，remindCount=1', async () => {
-      seedStep({ createdAt: new Date(Date.now() - 24 * HOUR) });
+    it('首次催办：待办超时 24h 催一次，remindCount=1', async () => {
+      seedFlowTask({ createdAt: new Date(Date.now() - 24 * HOUR) });
       const results = await service.checkReminders(new Date());
 
       expect(results).toHaveLength(1);
       expect(results[0].assigneeId).toBe(10);
+      expect(results[0].taskId).toBe(1);
       expect(results[0].remindCount).toBe(1);
-      expect(steps.get(1)!.remindCount).toBe(1);
+      expect(flowTasks.get(1)!.remindCount).toBe(1);
+      expect(flowTasks.get(1)!.remindedAt).not.toBeNull();
       expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('超时 48h 且已催一次，再催第二次（remindCount=2）', async () => {
-      seedStep({
+    it('二次催办：超时 48h 且已催一次，再催第二次（remindCount=2）', async () => {
+      seedFlowTask({
         createdAt: new Date(Date.now() - 48 * HOUR),
         remindCount: 1,
         remindedAt: new Date(Date.now() - 24 * HOUR),
@@ -211,12 +219,12 @@ describe('NotificationService', () => {
 
       expect(results).toHaveLength(1);
       expect(results[0].remindCount).toBe(2);
-      expect(steps.get(1)!.remindCount).toBe(2);
+      expect(flowTasks.get(1)!.remindCount).toBe(2);
       expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('已催两次后不再催', async () => {
-      seedStep({
+    it('达到上限后不再催：已催两次', async () => {
+      seedFlowTask({
         createdAt: new Date(Date.now() - 72 * HOUR),
         remindCount: 2,
       });
@@ -225,15 +233,41 @@ describe('NotificationService', () => {
       expect(wechat.sendSubscribeMessage).not.toHaveBeenCalled();
     });
 
+    it('已办结跳过：非 RUNNING 的待办不催办，未办结的照常催办', async () => {
+      seedFlowTask({
+        createdAt: new Date(Date.now() - 72 * HOUR),
+        assigneeId: 10,
+        flowStatus: FlowStatus.COMPLETED,
+      });
+      seedFlowTask({ createdAt: new Date(Date.now() - 72 * HOUR), assigneeId: 11 });
+
+      const results = await service.checkReminders(new Date());
+
+      expect(results.map((r) => r.assigneeId)).toEqual([11]);
+      expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('重复扫描不重复催办（幂等）', async () => {
+      seedFlowTask({ createdAt: new Date(Date.now() - 24 * HOUR) });
+
+      const first = await service.checkReminders(new Date());
+      const second = await service.checkReminders(new Date());
+
+      expect(first).toHaveLength(1);
+      expect(second).toHaveLength(0); // 次数已成 1，第二次的 48h 门槛未到
+      expect(flowTasks.get(1)!.remindCount).toBe(1);
+      expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(1);
+    });
+
     it('24h 内不催办', async () => {
-      seedStep({ createdAt: new Date(Date.now() - 23 * HOUR) });
+      seedFlowTask({ createdAt: new Date(Date.now() - 23 * HOUR) });
       const results = await service.checkReminders(new Date());
       expect(results).toHaveLength(0);
       expect(wechat.sendSubscribeMessage).not.toHaveBeenCalled();
     });
 
     it('48h 内已催第一次，不再催第二次', async () => {
-      seedStep({
+      seedFlowTask({
         createdAt: new Date(Date.now() - 30 * HOUR),
         remindCount: 1,
       });
@@ -241,18 +275,18 @@ describe('NotificationService', () => {
       expect(results).toHaveLength(0);
     });
 
-    it('无处理人的步骤跳过', async () => {
-      seedStep({ createdAt: new Date(Date.now() - 48 * HOUR), assigneeId: null });
+    it('无处理人的待办跳过', async () => {
+      seedFlowTask({ createdAt: new Date(Date.now() - 48 * HOUR), assigneeId: null });
       const results = await service.checkReminders(new Date());
       expect(results).toHaveLength(0);
     });
   });
 
   describe('每日待办摘要', () => {
-    it('汇总待审批步骤并发送摘要', async () => {
-      seedStep({ assigneeId: 10, taskId: 1 });
-      seedStep({ assigneeId: 10, taskId: 2 });
-      seedStep({ assigneeId: 11, taskId: 3 });
+    it('汇总各处理人的待办并发送摘要', async () => {
+      seedFlowTask({ assigneeId: 10 });
+      seedFlowTask({ assigneeId: 10 });
+      seedFlowTask({ assigneeId: 11 });
 
       const results = await service.sendDailySummary(new Date());
 
@@ -260,6 +294,15 @@ describe('NotificationService', () => {
       expect(byUser.get(10)).toBe(2);
       expect(byUser.get(11)).toBe(1);
       expect(wechat.sendSubscribeMessage).toHaveBeenCalledTimes(2);
+    });
+
+    it('已办结的待办不计入摘要', async () => {
+      seedFlowTask({ assigneeId: 10 });
+      seedFlowTask({ assigneeId: 10, flowStatus: FlowStatus.COMPLETED });
+
+      const results = await service.sendDailySummary(new Date());
+
+      expect(results).toEqual([{ userId: 10, pendingApprovals: 1 }]);
     });
 
     it('无待办不发送', async () => {

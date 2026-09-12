@@ -51,6 +51,13 @@ Page({
     this.loadDetail();
   },
 
+  /** 跳转到上游/下游单据详情。 */
+  tapLineage(e) {
+    const id = Number(e.currentTarget.dataset.id);
+    if (!id) return;
+    wx.navigateTo({ url: `/pages/task-detail/task-detail?id=${id}` });
+  },
+
   async loadDetail() {
     this.setData({ loading: true });
     try {
@@ -72,6 +79,19 @@ Page({
       detail._segments = (detail.segments || []).map((s) => ({
         ...s,
         isMine: s.authorId === myId,
+      }));
+      // 单据链路：上游为承接来源（①→②→③→④ / B 线 ②→③→④），下游为由本单承接产生的单据。
+      detail._upstream = detail.upstream
+        ? {
+            ...detail.upstream,
+            typeLabel: taskTypeLabel(detail.upstream.type),
+            statusLabel: statusLabel(detail.upstream.status),
+          }
+        : null;
+      detail._downstream = (detail.downstream || []).map((d) => ({
+        ...d,
+        typeLabel: taskTypeLabel(d.type),
+        statusLabel: statusLabel(d.status),
       }));
 
       // 动作判断。

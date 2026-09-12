@@ -12,7 +12,6 @@ import { GroupReadState } from './domain/group-read-state.entity';
 import { Message } from './domain/message.entity';
 import { Task } from './domain/task.entity';
 import { TaskSegment } from './domain/task-segment.entity';
-import { ApprovalStep } from './domain/approval-step.entity';
 import { Signature } from './domain/signature.entity';
 import { Attachment } from './domain/attachment.entity';
 import { ScheduledTaskTemplate } from './domain/scheduled-task-template.entity';
@@ -57,7 +56,6 @@ export default new DataSource({
     Message,
     Task,
     TaskSegment,
-    ApprovalStep,
     Signature,
     Attachment,
     ScheduledTaskTemplate,

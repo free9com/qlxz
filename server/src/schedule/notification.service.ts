@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, LessThanOrEqual, Repository } from 'typeorm';
-import { ApprovalStep, ApprovalAction } from '../domain/approval-step.entity';
 import { Task } from '../domain/task.entity';
+import { FlowStatus } from '../flow/flow-instance.entity';
+import { FlowTask } from '../flow/flow-task.entity';
 import { Role, ROLE_CODE, RoleCode } from '../domain/role.entity';
 import { UserRole } from '../domain/user-role.entity';
 import { GroupMember } from '../domain/group-member.entity';
@@ -30,13 +31,15 @@ export const UPCOMING_NOTIFY_ROLES: RoleCode[] = [
 ];
 
 export interface ReminderResult {
-  stepId: number;
+  /** 被催办的引擎待办 ID（`flow_tasks.id`）。 */
+  taskId: number;
   assigneeId: number;
   remindCount: number;
 }
 
 export interface SummaryResult {
   userId: number;
+  /** 待办数（引擎待办表中归属该用户、仍未办结的任务数）。 */
   pendingApprovals: number;
 }
 
@@ -55,12 +58,16 @@ export interface UpcomingReminderResult {
 /**
  * 订阅消息提醒：超时催办 + 每日待办摘要 + 定时工单开工前提醒。
  * 时钟通过方法参数 now 注入，便于模拟时钟单测。
+ *
+ * 催办与摘要的载体是引擎待办表 `flow_tasks`（T10-10 由 `approval_steps` 迁入）：
+ * 该表只留未办结的待办，办结即归档进 `flow_his_tasks` 并从本表删除，
+ * 因此「已办结的待办不再进入催办范围」由表的语义天然保证。
  */
 @Injectable()
 export class NotificationService {
   constructor(
-    @InjectRepository(ApprovalStep)
-    private readonly stepsRepository: Repository<ApprovalStep>,
+    @InjectRepository(FlowTask)
+    private readonly flowTasksRepository: Repository<FlowTask>,
     @InjectRepository(Task)
     private readonly tasksRepository: Repository<Task>,
     @InjectRepository(ScheduledTaskReminder)
@@ -75,37 +82,41 @@ export class NotificationService {
   ) {}
 
   /**
-   * 超时催办：审批节点 24h 未处理催第一次、48h 再催第二次，最多两次。
+   * 超时催办：待办 24h 未处理催第一次、48h 再催第二次，最多两次。
    * 返回本次实际发出的催办列表。
+   *
+   * 幂等：先累加次数并落库、再推送，重复扫描时次数已成 1（或 2），
+   * 既被「已催满两次」挡住，也被第二次的 48h 门槛挡住。
    */
   async checkReminders(now: Date): Promise<ReminderResult[]> {
-    const pending = await this.stepsRepository.find({
-      where: { action: ApprovalAction.PENDING },
+    const pending = await this.flowTasksRepository.find({
+      where: { flowStatus: FlowStatus.RUNNING },
     });
     const results: ReminderResult[] = [];
 
-    for (const step of pending) {
-      if (step.assigneeId == null) continue; // 未指派处理人，跳过
-      if (step.remindCount >= 2) continue; // 已催满两次
+    for (const flowTask of pending) {
+      if (flowTask.assigneeId == null) continue; // 未指派处理人的待办，跳过
+      if (flowTask.remindCount >= 2) continue; // 已催满两次
 
-      const hours = (now.getTime() - new Date(step.createdAt).getTime()) / MS_PER_HOUR;
-      const due = step.remindCount === 0 ? 24 : 48; // 第一次 24h、第二次 48h
+      const hours =
+        (now.getTime() - new Date(flowTask.createdAt).getTime()) / MS_PER_HOUR;
+      const due = flowTask.remindCount === 0 ? 24 : 48; // 第一次 24h、第二次 48h
       if (hours < due) continue;
 
-      step.remindCount += 1;
-      step.remindedAt = now;
-      await this.stepsRepository.save(step);
+      flowTask.remindCount += 1;
+      flowTask.remindedAt = now;
+      await this.flowTasksRepository.save(flowTask);
 
-      await this.wechatService.sendSubscribeMessage(step.assigneeId, 'REMIND', {
+      await this.wechatService.sendSubscribeMessage(flowTask.assigneeId, 'REMIND', {
         thing1: { value: '您有超时未处理的审批待办，请及时处理' },
         time2: { value: now.toISOString() },
-        thing3: { value: '第 ' + step.remindCount + ' 次提醒' },
+        thing3: { value: '第 ' + flowTask.remindCount + ' 次提醒' },
       });
 
       results.push({
-        stepId: step.id,
-        assigneeId: step.assigneeId,
-        remindCount: step.remindCount,
+        taskId: flowTask.id,
+        assigneeId: flowTask.assigneeId,
+        remindCount: flowTask.remindCount,
       });
     }
 
@@ -113,18 +124,18 @@ export class NotificationService {
   }
 
   /**
-   * 每日待办摘要：统计每个处理人的待审批步骤数并推送摘要。
+   * 每日待办摘要：统计每个处理人的待办数并推送摘要。
    * 返回各用户的待办统计。
    */
   async sendDailySummary(now: Date): Promise<SummaryResult[]> {
-    const pending = await this.stepsRepository.find({
-      where: { action: ApprovalAction.PENDING },
+    const pending = await this.flowTasksRepository.find({
+      where: { flowStatus: FlowStatus.RUNNING },
     });
 
     const byUser = new Map<number, number>();
-    for (const step of pending) {
-      if (step.assigneeId == null) continue;
-      byUser.set(step.assigneeId, (byUser.get(step.assigneeId) ?? 0) + 1);
+    for (const flowTask of pending) {
+      if (flowTask.assigneeId == null) continue;
+      byUser.set(flowTask.assigneeId, (byUser.get(flowTask.assigneeId) ?? 0) + 1);
     }
 
     const results: SummaryResult[] = [];

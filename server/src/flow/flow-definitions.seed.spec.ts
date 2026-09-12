@@ -1,10 +1,9 @@
 import {
-  APPROVAL_CHAIN_ABOVE,
-  APPROVAL_CHAIN_BELOW,
   SIGN_ROLES_ACCEPTANCE,
   SIGN_ROLES_QUANTITY,
   SIGN_ROLES_TASK,
 } from '../tasks/workflow.definition';
+import { ROLE_CODE } from '../domain/role.entity';
 import { NODE_TYPE } from './flow-node.entity';
 import { SKIP_TYPE } from './flow-skip.entity';
 import {
@@ -34,16 +33,32 @@ function parseRoles(flag: string | null): string[] {
     .filter(Boolean);
 }
 
-describe('流程种子定义与旧代码常量语义等价', () => {
-  it('①低于阈值：审批链与 APPROVAL_CHAIN_BELOW 一致', () => {
+/** 单据① <阈值 链：主管经理 → 合同经理 → 主管副总 → 合同副总。 */
+const EXPECTED_APPROVAL_BELOW = [
+  ROLE_CODE.DEPT_MANAGER_SUPERVISING,
+  ROLE_CODE.DEPT_MANAGER_CONTRACT,
+  ROLE_CODE.VP_SUPERVISING,
+  ROLE_CODE.VP_CONTRACT,
+];
+
+/** 单据① ≥阈值 链：主管经理 → 合同经理 → 分管领导 → 总经理。 */
+const EXPECTED_APPROVAL_ABOVE = [
+  ROLE_CODE.DEPT_MANAGER_SUPERVISING,
+  ROLE_CODE.DEPT_MANAGER_CONTRACT,
+  ROLE_CODE.DIVISION_LEADER,
+  ROLE_CODE.GENERAL_MANAGER,
+];
+
+describe('流程种子定义与固化流程语义一致', () => {
+  it('①低于阈值：审批链为 主管经理→合同经理→主管副总→合同副总', () => {
     expect(approvalRoles(seedOf(FLOW_CODE.APPROVAL_BELOW))).toEqual(
-      APPROVAL_CHAIN_BELOW.map((n) => n.role),
+      EXPECTED_APPROVAL_BELOW,
     );
   });
 
-  it('①达到阈值：审批链与 APPROVAL_CHAIN_ABOVE 一致', () => {
+  it('①达到阈值：审批链为 主管经理→合同经理→分管领导→总经理', () => {
     expect(approvalRoles(seedOf(FLOW_CODE.APPROVAL_ABOVE))).toEqual(
-      APPROVAL_CHAIN_ABOVE.map((n) => n.role),
+      EXPECTED_APPROVAL_ABOVE,
     );
   });
 

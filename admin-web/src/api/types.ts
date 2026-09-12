@@ -271,6 +271,15 @@ export interface Attachment {
   createdAt: string;
 }
 
+/** 单据链路上的相邻单据摘要（上游 / 下游）。 */
+export interface TaskLineageItem {
+  id: number;
+  type: TaskType;
+  orderNo: string;
+  taskName: string;
+  status: TaskStatus;
+}
+
 export interface TaskDetail {
   task: Task;
   steps: ApprovalStep[];
@@ -278,6 +287,10 @@ export interface TaskDetail {
   segments: TaskSegment[];
   attachments: Attachment[];
   company: Company | null;
+  /** 上游单据（承接来源）；无上游时为 null。 */
+  upstream: TaskLineageItem | null;
+  /** 下游单据（由本单承接产生的下一环）。 */
+  downstream: TaskLineageItem[];
 }
 
 export type ScheduleCycle =

@@ -21,6 +21,34 @@
       <view class="kv" wx:if="{{detail.task.acceptanceOpinion}}"><text class="k">验收意见</text><text class="v">{{detail.task.acceptanceOpinion}}</text></view>
     </view>
 
+    <!-- 单据链路（上游/下游，点击跳转） -->
+    <view wx:if="{{detail._upstream || detail._downstream.length > 0}}" class="card">
+      <view class="card-title">单据链路</view>
+      <view
+        wx:if="{{detail._upstream}}"
+        class="lineage-row"
+        data-id="{{detail._upstream.id}}"
+        bindtap="tapLineage"
+      >
+        <text class="lineage-dir">上游</text>
+        <text class="lineage-type">{{detail._upstream.typeLabel}}</text>
+        <text class="lineage-no">{{detail._upstream.orderNo || '未编号'}}</text>
+        <text class="lineage-status">{{detail._upstream.statusLabel}}</text>
+      </view>
+      <view
+        wx:for="{{detail._downstream}}"
+        wx:key="id"
+        class="lineage-row"
+        data-id="{{item.id}}"
+        bindtap="tapLineage"
+      >
+        <text class="lineage-dir">下游</text>
+        <text class="lineage-type">{{item.typeLabel}}</text>
+        <text class="lineage-no">{{item.orderNo || '未编号'}}</text>
+        <text class="lineage-status">{{item.statusLabel}}</text>
+      </view>
+    </view>
+
     <!-- 审批链（单据①） -->
     <view wx:if="{{detail.task.type === 1}}" class="card">
       <view class="card-title">审批链</view>
