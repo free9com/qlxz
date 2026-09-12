@@ -3,7 +3,6 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { Role } from './role.entity';
 import { UserRole } from './user-role.entity';
 import { Project } from './project.entity';
-import { Contractor } from './contractor.entity';
 import { Contract } from './contract.entity';
 import { ContractAttachment } from './contract-attachment.entity';
 import { ChatGroup } from './chat-group.entity';
@@ -16,6 +15,7 @@ import { ApprovalStep } from './approval-step.entity';
 import { Signature } from './signature.entity';
 import { Attachment } from './attachment.entity';
 import { ScheduledTaskTemplate } from './scheduled-task-template.entity';
+import { ScheduledTaskReminder } from './scheduled-task-reminder.entity';
 import { Config } from './config.entity';
 import { Position } from './position.entity';
 import { Department } from './department.entity';
@@ -31,7 +31,6 @@ import { Company } from './company.entity';
       Role,
       UserRole,
       Project,
-      Contractor,
       Contract,
       ContractAttachment,
       ChatGroup,
@@ -44,6 +43,7 @@ import { Company } from './company.entity';
       Signature,
       Attachment,
       ScheduledTaskTemplate,
+      ScheduledTaskReminder,
       Config,
       Position,
       Department,

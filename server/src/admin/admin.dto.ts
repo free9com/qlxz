@@ -1,10 +1,12 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -14,7 +16,7 @@ import {
 import { UserStatus } from '../users/user.entity';
 import { ProjectStatus } from '../domain/project.entity';
 import { TaskStatus, TaskType } from '../domain/task.entity';
-import { ContractorSide } from '../domain/contractor.entity';
+import { CompanySide } from '../domain/company.entity';
 import { Contract, ContractType } from '../domain/contract.entity';
 
 /** 创建/激活用户（项目管理员手工录入，含 PC 登录账号）。 */
@@ -131,14 +133,53 @@ export class UpdateUserDto {
   @IsString({ each: true })
   roles?: string[];
 
+  /**
+   * PC 登录账号。传非空字符串表示设置/修改账号；传空字符串表示清空账号；
+   * 不传（undefined/null）表示不改动。
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  username?: string | null;
+
   @IsOptional()
   @IsString()
   @MaxLength(128)
   password?: string;
 }
 
-/** 外协单位。 */
-export class UpsertContractorDto {
+/** 新增角色。 */
+export class CreateRoleDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  @Matches(/^[A-Za-z0-9_]+$/, { message: '角色编码只能包含字母、数字和下划线' })
+  code!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  name!: string;
+}
+
+/** 修改角色（编码/名称均可改）。 */
+export class UpdateRoleDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  @Matches(/^[A-Za-z0-9_]+$/, { message: '角色编码只能包含字母、数字和下划线' })
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  name?: string;
+}
+
+/** 单位（甲方业主 / 乙方外协）。 */
+export class UpsertCompanyDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)
@@ -152,11 +193,11 @@ export class UpsertContractorDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  contact?: string;
+  contactPerson?: string;
 
   @IsOptional()
-  @IsEnum(ContractorSide)
-  side?: ContractorSide;
+  @IsEnum(CompanySide)
+  side?: CompanySide;
 }
 
 /** 合同（项目可多对一关联）。 */
@@ -294,6 +335,51 @@ export class UpdateConfigDto {
   value!: string;
 }
 
+/** 机械使用申请（施工车辆/机械租赁台账）。 */
+export class UpsertMachineryRequestDto {
+  @IsInt()
+  @Min(1)
+  projectId!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  itemName!: string;
+
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: '计划使用时间格式应为 YYYY-MM-DD' })
+  plannedDate!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  plannedDuration?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  vehicleModel!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  vehicleType?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  purpose?: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  hours!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  remark?: string;
+}
+
 /** 台账查询（跨群）。 */
 export class ListAdminTasksQueryDto {
   @IsOptional()
@@ -315,6 +401,12 @@ export class ListAdminTasksQueryDto {
   @IsOptional()
   @IsEnum(TaskStatus)
   status?: TaskStatus;
+
+  /** 是否免费工单（B 线免单据①审批）。查询串是字符串，需先转成布尔。 */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  isFree?: boolean;
 
   @IsOptional()
   @IsString()

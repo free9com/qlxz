@@ -1,7 +1,22 @@
 <view class="page">
+  <!-- 未登录引导：登录入口已迁到「我的」页，这里保留一键登录 -->
+  <view wx:if="{{!loggedIn}}" class="login-bar">
+    <view class="login-text">
+      <text class="login-title">未登录</text>
+      <text class="login-sub">登录后可查看群聊消息</text>
+    </view>
+    <button
+      class="account-btn btn-login"
+      hover-class="account-btn-hover"
+      loading="{{loggingIn}}"
+      disabled="{{loggingIn}}"
+      bindtap="handleLogin"
+    >微信登录</button>
+  </view>
+
   <view wx:if="{{loading}}" class="tip">加载中…</view>
   <view wx:elif="{{error}}" class="tip error">{{error}}</view>
-  <view wx:elif="{{groups.length === 0}}" class="tip">暂无群聊</view>
+  <view wx:elif="{{groups.length === 0 && loggedIn}}" class="tip">暂无群聊</view>
 
   <view
     wx:for="{{groups}}"

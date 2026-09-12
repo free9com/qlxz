@@ -10,6 +10,9 @@ export interface Code2SessionResult {
   unionid?: string;
 }
 
+/** 订阅消息模板用途：超时催办 / 每日待办摘要 / 定时工单开工前提醒。 */
+export type SubscribeTemplate = 'REMIND' | 'DAILY_SUMMARY' | 'UPCOMING_TASK';
+
 @Injectable()
 export class WechatService {
   private readonly logger = new Logger(WechatService.name);
@@ -51,12 +54,12 @@ export class WechatService {
   }
 
   /**
-   * 发送订阅消息（T07 催办/每日摘要）。
+   * 发送订阅消息（T07 催办/每日摘要 + 定时工单开工前提醒）。
    * 尽力而为：未配置模板/无 openid/微信返回错误均降级为 false，不阻断业务。
    */
   async sendSubscribeMessage(
     userId: number,
-    template: 'REMIND' | 'DAILY_SUMMARY',
+    template: SubscribeTemplate,
     data: Record<string, unknown>,
   ): Promise<boolean> {
     try {
@@ -98,9 +101,13 @@ export class WechatService {
     }
   }
 
-  private templateIdFor(template: 'REMIND' | 'DAILY_SUMMARY'): string | null {
+  private templateIdFor(template: SubscribeTemplate): string | null {
     const key =
-      template === 'REMIND' ? 'WECHAT_TEMPLATE_REMIND' : 'WECHAT_TEMPLATE_SUMMARY';
+      template === 'REMIND'
+        ? 'WECHAT_TEMPLATE_REMIND'
+        : template === 'DAILY_SUMMARY'
+          ? 'WECHAT_TEMPLATE_SUMMARY'
+          : 'WECHAT_TEMPLATE_UPCOMING';
     return this.configService.get<string>(key) ?? null;
   }
 

@@ -1,9 +1,11 @@
 {
   "pages": [
     "pages/index/index",
+    "pages/mine/mine",
     "pages/chat/chat",
     "pages/task-form/task-form",
-    "pages/task-detail/task-detail"
+    "pages/task-detail/task-detail",
+    "pages/dev-accounts/dev-accounts"
   ],
   "window": {
     "backgroundTextStyle": "light",
@@ -11,6 +13,26 @@
     "navigationBarTitleText": "轻联协作",
     "navigationBarTextStyle": "white",
     "backgroundColor": "#f5f6fa"
+  },
+  "tabBar": {
+    "color": "#8a8f99",
+    "selectedColor": "#3b82f6",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "消息",
+        "iconPath": "assets/tabbar/message.png",
+        "selectedIconPath": "assets/tabbar/message-active.png"
+      },
+      {
+        "pagePath": "pages/mine/mine",
+        "text": "我的",
+        "iconPath": "assets/tabbar/mine.png",
+        "selectedIconPath": "assets/tabbar/mine-active.png"
+      }
+    ]
   },
   "style": "v2",
   "sitemapLocation": "sitemap.json"

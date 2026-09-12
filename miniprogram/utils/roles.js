@@ -35,6 +35,7 @@ function taskTypeLabel(type) {
 /** 单据状态中文名。 */
 const STATUS_LABELS = {
   DRAFT: '草稿',
+  PENDING_CONFIRM: '待班长确认',
   IN_PROGRESS: '审批/签署中',
   COMPLETED: '已完成',
   ARCHIVED: '已归档',

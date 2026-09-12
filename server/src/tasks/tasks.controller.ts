@@ -21,6 +21,7 @@ import { TasksService } from './tasks.service';
 import {
   ApproveTaskDto,
   CreateTaskDto,
+  ListMyTasksQueryDto,
   ListTasksQueryDto,
   SignTaskDto,
   SubmitTaskDto,
@@ -46,6 +47,15 @@ export class TasksController {
   @Get('panel')
   getPanel(@Req() req: Request, @Query('groupId', ParseIntPipe) groupId: number) {
     return this.tasksService.getPanel(groupId, this.uid(req));
+  }
+
+  /**
+   * 「我的」工单：按当前用户收敛（我加入的群 + 我发起的单据）。
+   * scope=ACTIVE 活跃工单；scope=HISTORY 已完成工单。
+   */
+  @Get('mine')
+  listMyTasks(@Req() req: Request, @Query() query: ListMyTasksQueryDto) {
+    return this.tasksService.listMyTasks(this.uid(req), query.scope ?? 'ACTIVE');
   }
 
   /** 单据列表（按群/类型/状态过滤）。 */

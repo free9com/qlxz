@@ -8,8 +8,13 @@ import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment } from '../domain/attachment.entity';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { Config } from '../domain/config.entity';
+import { Project } from '../domain/project.entity';
+import { FlowEngineService } from '../flow/flow-engine.service';
+import { createFlowEngineHarness } from '../flow/flow-engine.test-harness';
+
+const flow = createFlowEngineHarness();
 import { ROLE_CODE } from '../domain/role.entity';
 import { UsersService } from '../users/users.service';
 import { ChatService } from '../chat/chat.service';
@@ -139,9 +144,10 @@ describe('TasksService', () => {
       return null;
     }),
   };
-  const contractorsRepo = {
-    findOne: jest.fn(async () => ({ id: 1, name: '外协A', contractNo: 'C-001' }) as Contractor),
+  const companiesRepo = {
+    findOne: jest.fn(async () => ({ id: 1, name: '外协A', contractNo: 'C-001' }) as Company),
   };
+  const projectsRepo = { find: jest.fn(async () => [] as Project[]) };
 
   const usersService = {
     getRoles: jest.fn(async (userId: number) => {
@@ -195,7 +201,9 @@ describe('TasksService', () => {
         { provide: getRepositoryToken(Config), useValue: configRepo },
         { provide: getRepositoryToken(ChatGroup), useValue: groupsRepo },
         { provide: getRepositoryToken(GroupMember), useValue: membersRepo },
-        { provide: getRepositoryToken(Contractor), useValue: contractorsRepo },
+        { provide: getRepositoryToken(Company), useValue: companiesRepo },
+        { provide: getRepositoryToken(Project), useValue: projectsRepo },
+        { provide: FlowEngineService, useValue: flow.engine },
         { provide: UsersService, useValue: usersService },
         { provide: ChatService, useValue: chatService },
         { provide: StorageService, useValue: storageService },

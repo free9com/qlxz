@@ -1,0 +1,220 @@
+<view class="page">
+  <!-- 账号卡：登录 / 退出登录 -->
+  <view class="profile-card">
+    <view class="profile-avatar {{loggedIn ? 'on' : ''}}">{{avatarText}}</view>
+    <view class="profile-main">
+      <text class="profile-name">{{nameText}}</text>
+      <text class="profile-sub">{{subText}}</text>
+    </view>
+  </view>
+
+  <view wx:if="{{error}}" class="tip error">{{error}}</view>
+
+  <!-- 任务 / 历史 / 组织 -->
+  <view class="tabs">
+    <view
+      wx:for="{{tabs}}"
+      wx:key="key"
+      class="tab {{tab === item.key ? 'on' : ''}}"
+      data-tab="{{item.key}}"
+      bindtap="switchTab"
+    >
+      <text class="tab-text">{{item.label}}</text>
+      <block wx:if="{{item.key === 'task' && taskList.length > 0}}">
+        <text class="tab-badge">{{taskList.length}}</text>
+      </block>
+    </view>
+  </view>
+
+  <!-- ==================== 任务：活跃工单 ==================== -->
+  <view wx:if="{{tab === 'task'}}" class="panel">
+    <view wx:if="{{!loggedIn}}" class="placeholder">
+      <text class="placeholder-text">登录后查看与我相关的活跃工单</text>
+    </view>
+
+    <view wx:elif="{{loadingTask}}" class="placeholder">
+      <text class="placeholder-text">加载中…</text>
+    </view>
+
+    <view wx:elif="{{taskList.length === 0}}" class="placeholder">
+      <text class="placeholder-text">暂无活跃工单</text>
+      <text class="placeholder-sub">发起或参与工单后会出现在这里</text>
+    </view>
+
+    <view wx:else class="list">
+      <view
+        wx:for="{{taskList}}"
+        wx:key="id"
+        class="task-item {{item.waiting ? 'waiting' : ''}}"
+        data-id="{{item.id}}"
+        bindtap="openTask"
+      >
+        <view class="task-head">
+          <text class="task-title">{{item.title}}</text>
+          <text wx:if="{{item.waiting}}" class="task-waiting">{{item.waitingText}}</text>
+        </view>
+        <view class="task-tags">
+          <text class="tag">{{item.typeText}}</text>
+          <text class="tag tag-status">{{item.statusText}}</text>
+          <text wx:if="{{item.orderNo}}" class="tag tag-no">{{item.orderNo}}</text>
+        </view>
+        <view class="task-meta">
+          <text wx:if="{{item.projectName}}" class="task-meta-text">{{item.projectName}}</text>
+          <text wx:if="{{item.groupName}}" class="task-meta-text">{{item.groupName}}</text>
+          <text wx:if="{{item.companyName}}" class="task-meta-text">{{item.companyName}}</text>
+          <text class="task-date">{{item.dateText}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- ==================== 历史：已完成工单 ==================== -->
+  <view wx:if="{{tab === 'history'}}" class="panel">
+    <view wx:if="{{!loggedIn}}" class="placeholder">
+      <text class="placeholder-text">登录后查看已完成工单</text>
+    </view>
+
+    <view wx:elif="{{loadingHistory}}" class="placeholder">
+      <text class="placeholder-text">加载中…</text>
+    </view>
+
+    <view wx:elif="{{historyList.length === 0}}" class="placeholder">
+      <text class="placeholder-text">暂无已完成工单</text>
+      <text class="placeholder-sub">工单完成签署后会归档到这里</text>
+    </view>
+
+    <view wx:else class="list">
+      <view
+        wx:for="{{historyList}}"
+        wx:key="id"
+        class="task-item"
+        data-id="{{item.id}}"
+        bindtap="openTask"
+      >
+        <view class="task-head">
+          <text class="task-title">{{item.title}}</text>
+          <text class="task-done">已完成</text>
+        </view>
+        <view class="task-tags">
+          <text class="tag">{{item.typeText}}</text>
+          <text class="tag tag-status">{{item.statusText}}</text>
+          <text wx:if="{{item.orderNo}}" class="tag tag-no">{{item.orderNo}}</text>
+        </view>
+        <view class="task-meta">
+          <text wx:if="{{item.projectName}}" class="task-meta-text">{{item.projectName}}</text>
+          <text wx:if="{{item.groupName}}" class="task-meta-text">{{item.groupName}}</text>
+          <text wx:if="{{item.companyName}}" class="task-meta-text">{{item.companyName}}</text>
+          <text class="task-date">{{item.dateText}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- ==================== 组织：所属单位组织架构 ==================== -->
+  <view wx:if="{{tab === 'org'}}" class="panel">
+    <view wx:if="{{!loggedIn}}" class="placeholder">
+      <text class="placeholder-text">登录后查看所属单位组织架构</text>
+    </view>
+
+    <view wx:elif="{{loadingOrg}}" class="placeholder">
+      <text class="placeholder-text">加载中…</text>
+    </view>
+
+    <block wx:elif="{{org}}">
+      <view class="org-card">
+        <view class="org-company">
+          <text class="org-company-name">{{org.company ? org.company.name : '组织架构'}}</text>
+          <text wx:if="{{org.company}}" class="org-company-side">
+            {{org.company.side === 'PARTY_A' ? '甲方（业主）' : '乙方（外协）'}}
+          </text>
+        </view>
+        <text class="org-company-sub">共 {{org.memberCount}} 人</text>
+      </view>
+
+      <view wx:if="{{orgRows.length === 0}}" class="placeholder">
+        <text class="placeholder-text">暂无部门与成员</text>
+        <text class="placeholder-sub">请管理员在 PC 后台维护部门与用户资料</text>
+      </view>
+
+      <view wx:else class="org-list">
+        <view
+          wx:for="{{orgRows}}"
+          wx:key="id"
+          class="{{item.kind === 'dept' ? 'org-dept' : 'org-member'}} {{item.isMe ? 'me' : ''}}"
+          style="padding-left: {{24 + item.level * 32}}rpx"
+          data-id="{{item.deptId}}"
+          bindtap="toggleDept"
+        >
+          <block wx:if="{{item.kind === 'dept'}}">
+            <text class="org-arrow {{item.collapsed ? 'collapsed' : ''}}">▾</text>
+            <text class="org-dept-name">{{item.name}}</text>
+            <text class="org-dept-count">{{item.count}}</text>
+          </block>
+          <block wx:else>
+            <view class="org-avatar {{item.isMe ? 'on' : ''}}">{{item.initial}}</view>
+            <view class="org-member-main">
+              <view class="org-member-line">
+                <text class="org-member-name">{{item.name}}</text>
+                <text wx:if="{{item.isMe}}" class="org-me-tag">我</text>
+                <text wx:if="{{item.position}}" class="org-member-position">{{item.position}}</text>
+              </view>
+              <view wx:if="{{item.roles.length > 0 || item.phone}}" class="org-member-line sub">
+                <text wx:for="{{item.roles}}" wx:for-item="r" wx:key="*this" class="org-role">{{r}}</text>
+                <text wx:if="{{item.phone}}" class="org-phone">{{item.phone}}</text>
+              </view>
+            </view>
+          </block>
+        </view>
+      </view>
+    </block>
+  </view>
+
+  <!-- 我的角色 -->
+  <view wx:if="{{roles.length > 0}}" class="section">
+    <view class="section-title">我的角色</view>
+    <view class="role-wrap">
+      <text wx:for="{{roles}}" wx:key="*this" class="role-tag">{{item}}</text>
+    </view>
+  </view>
+
+  <!-- 账号信息 -->
+  <view class="section" wx:if="{{loggedIn}}">
+    <view class="section-title">账号信息</view>
+    <view class="cell static">
+      <text class="cell-text">用户ID</text>
+      <text class="cell-value">{{userIdText}}</text>
+    </view>
+    <view class="cell static">
+      <text class="cell-text">账号状态</text>
+      <text class="cell-value">{{statusText}}</text>
+    </view>
+  </view>
+
+  <!-- 调试入口：仅开发版/体验版显示 -->
+  <view wx:if="{{devMode}}" class="section">
+    <view class="section-title">调试</view>
+    <view class="cell" bindtap="openDevAccounts">
+      <text class="cell-text">模拟其他用户登录</text>
+      <text class="cell-arrow">›</text>
+    </view>
+  </view>
+
+  <view class="action-wrap">
+    <button
+      wx:if="{{loggedIn}}"
+      class="action-btn btn-logout"
+      hover-class="action-btn-hover"
+      loading="{{loggingIn}}"
+      disabled="{{loggingIn}}"
+      bindtap="handleLogout"
+    >退出登录</button>
+    <button
+      wx:else
+      class="action-btn btn-login"
+      hover-class="action-btn-hover"
+      loading="{{loggingIn}}"
+      disabled="{{loggingIn}}"
+      bindtap="handleLogin"
+    >微信登录</button>
+  </view>
+</view>

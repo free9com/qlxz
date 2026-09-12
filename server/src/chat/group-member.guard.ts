@@ -9,6 +9,7 @@ import { AuthenticatedUser } from '../auth/roles.guard';
 
 /**
  * 群成员权限守卫：校验当前登录用户是否为群成员（非成员读写被拒）。
+ * 项目管理员拥有所有群权限，由 ChatService.assertMember 统一放行。
  * 依赖 JwtStrategy 已把用户注入 request.user；群 id 取自路由参数 `groupId`
  * 或请求体 `groupId`。
  */

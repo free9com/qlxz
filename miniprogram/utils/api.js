@@ -72,6 +72,16 @@ const api = {
     return get('/tasks', params);
   },
 
+  // 「我的」页：与我相关的工单。scope: ACTIVE 活跃 / HISTORY 已完成
+  listMyTasks(scope) {
+    return get('/tasks/mine', { scope });
+  },
+
+  // 「我的」页：所属单位组织架构（单位 + 部门树 + 成员）
+  getOrgTree() {
+    return get('/org/tree');
+  },
+
   // 单据详情
   getTask(id) {
     return get(`/tasks/${id}`);
@@ -129,6 +139,18 @@ const api = {
         fail: (err) => reject(new Error(err.errMsg || '上传失败')),
       });
     });
+  },
+
+  // ===================== 免费工单 / 定时工单（B 线，T07） =====================
+
+  // 项目管理员手动派发免费工单：传 groupId 时工单归属该群（待班长确认）。
+  generateManualTask(data) {
+    return post('/schedule/tasks/manual', data);
+  },
+
+  // 维修班长确认并正式派发（PENDING_CONFIRM → IN_PROGRESS）。
+  confirmTask(id) {
+    return post(`/schedule/tasks/${id}/confirm`, {});
   },
 
   // 上传单据附件（图片/录像/盖章件）

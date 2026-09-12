@@ -74,6 +74,7 @@
             wx:key="taskType"
             class="panel-item"
             data-type="{{item.taskType}}"
+            data-kind="{{item.kind}}"
             bindtap="tapAction"
           >
             <text class="panel-item-main">{{item.label}}</text>

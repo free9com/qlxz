@@ -16,6 +16,7 @@
       <view class="kv" wx:if="{{detail.task.taskCategory}}"><text class="k">任务类别</text><text class="v">{{detail.task.taskCategory}}</text></view>
       <view class="kv" wx:if="{{detail.task.contractNo}}"><text class="k">合同编号</text><text class="v">{{detail.task.contractNo}}</text></view>
       <view class="kv" wx:if="{{detail.task.amountEstimate != null}}"><text class="k">费用估算</text><text class="v">{{detail.task.amountEstimate}} 元</text></view>
+      <view class="kv"><text class="k">工单性质</text><text class="v">{{detail.task.isFree ? '免费工单（免审批）' : '付费工单'}}</text></view>
       <view class="kv" wx:if="{{detail.task.taskContent}}"><text class="k">内容</text><text class="v">{{detail.task.taskContent}}</text></view>
       <view class="kv" wx:if="{{detail.task.acceptanceOpinion}}"><text class="k">验收意见</text><text class="v">{{detail.task.acceptanceOpinion}}</text></view>
     </view>
@@ -66,6 +67,7 @@
 
     <!-- 操作按钮 -->
     <view class="actions">
+      <button wx:if="{{canConfirm}}" class="act-btn primary" bindtap="confirm">确认并派发</button>
       <button wx:if="{{canSubmit}}" class="act-btn primary" bindtap="submit">提交</button>
       <button wx:if="{{canWithdraw}}" class="act-btn" bindtap="withdraw">撤回</button>
       <button wx:if="{{canApprove}}" class="act-btn primary" bindtap="openApprove">审批</button>

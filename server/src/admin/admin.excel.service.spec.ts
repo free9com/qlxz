@@ -2,7 +2,7 @@ import { Repository } from 'typeorm';
 import { ExcelColumn, workbookFromRows } from '../common/excel.util';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { Config } from '../domain/config.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Project } from '../domain/project.entity';
 import { Role } from '../domain/role.entity';
@@ -60,7 +60,7 @@ describe('AdminExcelService.importUsers', () => {
       repo<User>(),
       repo<Role>(),
       repo<UserRole>(),
-      repo<Contractor>(),
+      repo<Company>(),
       repo<Project>(),
       repo<ChatGroup>(),
       repo<GroupMember>(),

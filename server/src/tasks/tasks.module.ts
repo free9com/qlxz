@@ -8,10 +8,12 @@ import { Attachment } from '../domain/attachment.entity';
 import { Config } from '../domain/config.entity';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
+import { Project } from '../domain/project.entity';
 import { UsersModule } from '../users/users.module';
 import { ChatModule } from '../chat/chat.module';
 import { ArchiveModule } from '../archive/archive.module';
+import { FlowModule } from '../flow/flow.module';
 import { TaskEngineService } from './task-engine.service';
 import { TasksService } from './tasks.service';
 import { WatermarkService } from './watermark.service';
@@ -33,11 +35,14 @@ import { TasksController } from './tasks.controller';
       Config,
       ChatGroup,
       GroupMember,
-      Contractor,
+      Company,
+      Project,
     ]),
     UsersModule,
     ChatModule,
     ArchiveModule,
+    // 流程引擎内核（单据①审批已交由引擎驱动）。
+    FlowModule,
   ],
   controllers: [TasksController],
   providers: [TaskEngineService, TasksService, WatermarkService],

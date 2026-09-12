@@ -15,11 +15,12 @@ import {
 } from '../common/excel.util';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { Config } from '../domain/config.entity';
-import { Contractor, ContractorSide } from '../domain/contractor.entity';
+import { Company, CompanySide } from '../domain/company.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Project, ProjectStatus } from '../domain/project.entity';
 import { Role } from '../domain/role.entity';
 import {
+  DEFAULT_NOTIFY_LEAD_DAYS,
   ScheduledTaskTemplate,
   ScheduleCycle,
 } from '../domain/scheduled-task-template.entity';
@@ -169,6 +170,36 @@ function parseDateCell(raw: unknown): string | undefined {
   return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
 }
 
+/**
+ * 解析单元格为 datetime（开始时间 / 完成时间用）；空 / 占位符 '-' 返回 null。
+ * 兼容 Date / Excel 序列号 / 'YYYY-MM-DD[ T]HH:mm[:ss]' 字符串。
+ */
+function parseDateTimeCell(raw: unknown): Date | null {
+  if (raw == null) return null;
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const d = new Date(Math.round((raw - 25569) * 86400 * 1000));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const s = String(raw).trim();
+  if (!s || s === '-') return null;
+  const m = s.match(
+    /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/,
+  );
+  if (!m) return null;
+  const d = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4] ?? 0),
+    Number(m[5] ?? 0),
+    Number(m[6] ?? 0),
+  );
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 /** 解析 ID 单元格为整数；空/非法返回 undefined。 */
 function parseIdCell(raw: unknown): number | undefined {
   if (raw == null) return undefined;
@@ -263,8 +294,8 @@ export class AdminExcelService {
     private readonly rolesRepository: Repository<Role>,
     @InjectRepository(UserRole)
     private readonly userRolesRepository: Repository<UserRole>,
-    @InjectRepository(Contractor)
-    private readonly contractorsRepository: Repository<Contractor>,
+    @InjectRepository(Company)
+    private readonly companiesRepository: Repository<Company>,
     @InjectRepository(Project)
     private readonly projectsRepository: Repository<Project>,
     @InjectRepository(ChatGroup)
@@ -409,25 +440,25 @@ export class AdminExcelService {
 
   // ------------------------------------------------------------------ 外协单位
 
-  private static readonly CONTRACTOR_COLUMNS: ExcelColumn<Contractor>[] = [
+  private static readonly COMPANY_COLUMNS: ExcelColumn<Company>[] = [
     { header: 'ID', key: 'id' },
     { header: '单位名称*', key: 'name', width: 32 },
     {
       header: '公司性质',
       key: 'side',
       width: 12,
-      format: (row) => (row.side === ContractorSide.PARTY_A ? '甲方' : '乙方'),
+      format: (row) => (row.side === CompanySide.PARTY_A ? '甲方' : '乙方'),
     },
     { header: '合同编号', key: 'contractNo', width: 20 },
-    { header: '联系方式', key: 'contact', width: 32 },
+    { header: '联系人及联系方式', key: 'contactPerson', width: 32 },
   ];
 
-  async exportContractors(): Promise<Buffer> {
-    const rows = await this.adminService.listContractors();
-    return workbookFromRows(rows, AdminExcelService.CONTRACTOR_COLUMNS, '外协单位');
+  async exportCompanies(): Promise<Buffer> {
+    const rows = await this.adminService.listCompanies();
+    return workbookFromRows(rows, AdminExcelService.COMPANY_COLUMNS, '外协单位');
   }
 
-  async importContractors(buf: Buffer): Promise<ImportSummary> {
+  async importCompanies(buf: Buffer): Promise<ImportSummary> {
     const rows = rowsFromWorkbook(buf);
     const summary: ImportSummary = { created: 0, updated: 0, skipped: 0, errors: [] };
     for (let i = 0; i < rows.length; i++) {
@@ -441,24 +472,24 @@ export class AdminExcelService {
       }
       const contractNoRaw = pickByHeader(row, '合同编号');
       const contractNo = typeof contractNoRaw === 'string' ? contractNoRaw : '';
-      const contactRaw = pickByHeader(row, '联系方式');
-      const contact = typeof contactRaw === 'string' ? contactRaw : '';
+      const contactRaw = pickByHeader(row, '联系人及联系方式');
+      const contactPerson = typeof contactRaw === 'string' ? contactRaw : '';
       const sideRaw = pickByHeader(row, '公司性质');
       const side =
         sideRaw === '甲方' || sideRaw === 'PARTY_A'
-          ? ContractorSide.PARTY_A
+          ? CompanySide.PARTY_A
           : sideRaw === '乙方' || sideRaw === 'PARTY_B'
-            ? ContractorSide.PARTY_B
+            ? CompanySide.PARTY_B
             : undefined;
 
       const idRaw = pickByHeader(row, 'ID');
       const id = idRaw && !Number.isNaN(Number(idRaw)) ? Number(idRaw) : null;
       try {
         if (id) {
-          await this.adminService.updateContractor(id, { name, contractNo, contact, side });
+          await this.adminService.updateCompany(id, { name, contractNo, contactPerson, side });
           summary.updated += 1;
         } else {
-          await this.adminService.createContractor({ name, contractNo, contact, side });
+          await this.adminService.createCompany({ name, contractNo, contactPerson, side });
           summary.created += 1;
         }
       } catch (e) {
@@ -738,6 +769,24 @@ export class AdminExcelService {
     { header: '任务类别', key: 'taskCategory', width: 16 },
     { header: '任务内容', key: 'taskContent', width: 40 },
     {
+      header: '开始时间',
+      key: 'startAt',
+      width: 20,
+      format: (r) => formatDateTime(r.startAt),
+    },
+    {
+      header: '完成时间',
+      key: 'completedAt',
+      width: 20,
+      format: (r) => formatDateTime(r.completedAt),
+    },
+    {
+      header: '开工前提醒(天)',
+      key: 'notifyLeadDays',
+      width: 16,
+      format: (r) => (r.notifyLeadDays == null ? '' : String(r.notifyLeadDays)),
+    },
+    {
       header: '启用',
       key: 'enabled',
       width: 10,
@@ -791,6 +840,14 @@ export class AdminExcelService {
       const enabledRaw = pickByHeader(row, '启用');
       const enabled =
         enabledRaw === undefined ? true : !['否', 'false', '0', 'N'].includes(String(enabledRaw).toLowerCase());
+      // 开始/完成时间：空单元格或占位符 '-' 视为清空（null）。
+      const startAt = parseDateTimeCell(pickByHeader(row, '开始时间'));
+      const completedAt = parseDateTimeCell(pickByHeader(row, '完成时间'));
+      // 开工前提醒天数：空 / 非数字回落到默认 7 天。
+      const notifyLeadDaysRaw = Number(pickByHeader(row, '开工前提醒(天)'));
+      const notifyLeadDays = Number.isFinite(notifyLeadDaysRaw)
+        ? Math.max(0, Math.trunc(notifyLeadDaysRaw))
+        : DEFAULT_NOTIFY_LEAD_DAYS;
 
       try {
         const idRaw = pickByHeader(row, 'ID');
@@ -800,6 +857,9 @@ export class AdminExcelService {
             projectId,
             name: String(nameRaw),
             cycle: cycleUpper as ScheduleCycle,
+            startAt,
+            completedAt,
+            notifyLeadDays,
             enabled,
             payload: { taskName, taskCategory, taskContent },
           });
@@ -809,9 +869,11 @@ export class AdminExcelService {
             projectId,
             name: String(nameRaw),
             cycle: cycleUpper as ScheduleCycle,
+            startAt,
+            completedAt,
+            notifyLeadDays,
             enabled,
             payload: { taskName, taskCategory, taskContent },
-            lastGeneratedAt: null,
           });
           await this.templatesRepository.save(saved);
           summary.created += 1;
@@ -862,6 +924,7 @@ export class AdminExcelService {
     },
     { header: '金额估算', key: 'amountEstimate', width: 14 },
     { header: '来源', key: 'source', width: 12 },
+    { header: '是否免费工单', key: 'isFree', width: 14, format: (r) => (r.isFree ? '是' : '否') },
     {
       header: '创建时间',
       key: 'createdAt',
@@ -875,6 +938,7 @@ export class AdminExcelService {
     groupId?: number;
     type?: TaskType;
     status?: TaskStatus;
+    isFree?: boolean;
     orderNo?: string;
   }): Promise<Buffer> {
     const rows = await this.adminService.listTasks(query);

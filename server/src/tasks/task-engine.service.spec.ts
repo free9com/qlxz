@@ -7,9 +7,12 @@ import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Config } from '../domain/config.entity';
 import { ROLE_CODE } from '../domain/role.entity';
+import { FlowEngineService } from '../flow/flow-engine.service';
+import { createFlowEngineHarness } from '../flow/flow-engine.test-harness';
 
 describe('TaskEngineService', () => {
   let service: TaskEngineService;
+  const flow = createFlowEngineHarness();
 
   const orders = new Map<number, Task>();
   const steps: ApprovalStep[] = [];
@@ -54,6 +57,16 @@ describe('TaskEngineService', () => {
         }
       }
       return { affected: 1 };
+    }),
+    // syncApprovalSteps 每次流转后整表重建投影，需要 delete。
+    delete: jest.fn(async (where: Record<string, unknown>) => {
+      for (let i = steps.length - 1; i >= 0; i -= 1) {
+        const s = steps[i];
+        if (Object.entries(where).every(([k, v]) => (s as unknown as Record<string, unknown>)[k] === v)) {
+          steps.splice(i, 1);
+        }
+      }
+      return { affected: 0 };
     }),
   };
   const signaturesRepo = {
@@ -100,6 +113,7 @@ describe('TaskEngineService', () => {
     signatures.length = 0;
     segments.length = 0;
     configRow = null;
+    flow.reset();
     jest.clearAllMocks();
 
     const moduleRef = await Test.createTestingModule({
@@ -110,6 +124,7 @@ describe('TaskEngineService', () => {
         { provide: getRepositoryToken(Signature), useValue: signaturesRepo },
         { provide: getRepositoryToken(TaskSegment), useValue: segmentsRepo },
         { provide: getRepositoryToken(Config), useValue: configRepo },
+        { provide: FlowEngineService, useValue: flow.engine },
       ],
     }).compile();
 
@@ -134,6 +149,53 @@ describe('TaskEngineService', () => {
   function getOrder(id: number): Task {
     return orders.get(id)!;
   }
+
+  describe('is_free（是否免费工单）自动置位', () => {
+    it('A 线（默认 source=MANUAL）为付费工单', async () => {
+      const task = await service.createTask({
+        type: TaskType.APPROVAL,
+        projectId: 1,
+        groupId: 1,
+        creatorId: 1,
+      });
+      expect(task.source).toBe('MANUAL');
+      expect(task.isFree).toBe(false);
+    });
+
+    it('B 线定时生成（SCHEDULED）为免费工单', async () => {
+      const task = await service.createTask({
+        type: TaskType.TASK,
+        projectId: 1,
+        groupId: 1,
+        creatorId: 1,
+        source: 'SCHEDULED',
+      });
+      expect(task.isFree).toBe(true);
+    });
+
+    it('B 线管理员手动生成（MANUAL_ADMIN）为免费工单', async () => {
+      const task = await service.createTask({
+        type: TaskType.TASK,
+        projectId: 1,
+        groupId: 1,
+        creatorId: 1,
+        source: 'MANUAL_ADMIN',
+      });
+      expect(task.isFree).toBe(true);
+    });
+
+    it('显式 isFree 覆盖 source 推导结果', async () => {
+      const task = await service.createTask({
+        type: TaskType.TASK,
+        projectId: 1,
+        groupId: 1,
+        creatorId: 1,
+        source: 'SCHEDULED',
+        isFree: false,
+      });
+      expect(task.isFree).toBe(false);
+    });
+  });
 
   describe('A 线 ① 审批单 · <5万 分支', () => {
     it('生成 4 个审批节点，链为 主管经理→合同经理→主管副总→合同副总', async () => {

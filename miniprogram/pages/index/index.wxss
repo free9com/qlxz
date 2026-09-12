@@ -9,6 +9,59 @@
 .tip.error {
   color: #ef4444;
 }
+
+/* ---------- 未登录引导 ---------- */
+.login-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fff;
+  margin: 0 24rpx 16rpx;
+  padding: 24rpx 28rpx;
+  border-radius: 16rpx;
+}
+.login-text {
+  min-width: 0;
+  flex: 1;
+}
+.login-title {
+  display: block;
+  font-size: 30rpx;
+  font-weight: 600;
+}
+.login-sub {
+  display: block;
+  font-size: 24rpx;
+  color: #8a8f99;
+  margin-top: 6rpx;
+}
+.account-btn {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0 28rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  font-size: 26rpx;
+  border-radius: 32rpx;
+}
+.account-btn::after {
+  border: none;
+}
+.btn-login {
+  background: #3b82f6;
+  color: #fff;
+}
+.btn-logout {
+  background: #f1f2f4;
+  color: #ef4444;
+}
+.account-btn-hover {
+  opacity: 0.85;
+}
+.account-btn[disabled] {
+  opacity: 0.6;
+}
+
 .group-item {
   display: flex;
   align-items: center;
@@ -36,28 +89,33 @@
 }
 .group-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
 }
 .group-name {
   font-size: 30rpx;
   font-weight: 600;
-  max-width: 420rpx;
+  max-width: 480rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  word-break: break-all;
 }
 .group-time {
   font-size: 22rpx;
   color: #b0b4bd;
   flex-shrink: 0;
+  margin-top: 4rpx;
 }
 .group-preview {
   font-size: 26rpx;
   color: #8a8f99;
   margin-top: 8rpx;
   max-width: 480rpx;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  word-break: break-all;
 }

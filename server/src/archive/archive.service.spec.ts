@@ -5,10 +5,14 @@ import { PdfRendererService } from './pdf-renderer.service';
 import { StorageService } from '../chat/storage.service';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
 import { ApprovalStep } from '../domain/approval-step.entity';
+import { FlowEngineService } from '../flow/flow-engine.service';
+import { createFlowEngineHarness } from '../flow/flow-engine.test-harness';
+
+const flow = createFlowEngineHarness();
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment, AttachmentKind } from '../domain/attachment.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { Config } from '../domain/config.entity';
 import { User } from '../users/user.entity';
 import { ROLE_CODE } from '../domain/role.entity';
@@ -38,8 +42,8 @@ describe('ArchiveService', () => {
   const signaturesRepo = { find: jest.fn(async () => signatures) };
   const segmentsRepo = { find: jest.fn(async () => segments) };
   const attachmentsRepo = { find: jest.fn(async () => attachments) };
-  const contractorsRepo = {
-    findOne: jest.fn(async () => ({ id: 1, name: '外协A', contractNo: 'C-001' }) as Contractor),
+  const companiesRepo = {
+    findOne: jest.fn(async () => ({ id: 1, name: '外协A', contractNo: 'C-001' }) as Company),
   };
   const configRepo = { findOne: jest.fn(async () => null) };
   const usersRepo = {
@@ -62,7 +66,7 @@ describe('ArchiveService', () => {
       parentId: null,
       status: TaskStatus.COMPLETED,
       creatorId: 1,
-      contractorId: 1,
+      companyId: 1,
       orderNo: '20260822-0001',
       taskName: '设备维修',
       taskCategory: '维修',
@@ -101,10 +105,11 @@ describe('ArchiveService', () => {
         ArchiveService,
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
         { provide: getRepositoryToken(ApprovalStep), useValue: stepsRepo },
+        { provide: FlowEngineService, useValue: flow.engine },
         { provide: getRepositoryToken(Signature), useValue: signaturesRepo },
         { provide: getRepositoryToken(TaskSegment), useValue: segmentsRepo },
         { provide: getRepositoryToken(Attachment), useValue: attachmentsRepo },
-        { provide: getRepositoryToken(Contractor), useValue: contractorsRepo },
+        { provide: getRepositoryToken(Company), useValue: companiesRepo },
         { provide: getRepositoryToken(Config), useValue: configRepo },
         { provide: getRepositoryToken(User), useValue: usersRepo },
         { provide: StorageService, useValue: storageService },

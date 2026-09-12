@@ -207,10 +207,19 @@ Page({
 
   // 发起单据（点击进入表单页）。
   tapAction(e) {
-    const { type } = e.currentTarget.dataset;
+    const { type, kind } = e.currentTarget.dataset;
     this.closePanel();
+    // 项目管理员「派发免费工单」：走 B 线手动生成，直接落 PENDING_CONFIRM 待班长确认，
+    // 与班长的「发起任务单」（草稿后自行提交）区分开。
+    const nameParam = `&name=${encodeURIComponent(this.data.groupName || '')}`;
+    if (kind === 'ADMIN_GENERATE') {
+      wx.navigateTo({
+        url: `/pages/task-form/task-form?groupId=${this.data.groupId}&admin=1${nameParam}`,
+      });
+      return;
+    }
     wx.navigateTo({
-      url: `/pages/task-form/task-form?groupId=${this.data.groupId}&type=${type}`,
+      url: `/pages/task-form/task-form?groupId=${this.data.groupId}&type=${type}${nameParam}`,
     });
   },
 

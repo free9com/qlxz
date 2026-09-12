@@ -52,4 +52,35 @@ export const CYCLE_LABELS: Record<string, string> = {
   WEEKLY: '每周',
   MONTHLY: '每月',
   QUARTERLY: '每季度',
+  HALF_YEARLY: '每半年',
+  YEARLY: '每年',
+};
+
+/**
+ * 各周期对应的天数（与后端 ScheduleService 的 CYCLE_DAYS 保持一致：
+ * 自然月按 30 天、季度 90 天、半年 180 天、年 365 天）。
+ * 仅用于前端预估批量生成的期次数，实际生成以服务端为准。
+ */
+export const CYCLE_DAYS: Record<string, number> = {
+  WEEKLY: 7,
+  MONTHLY: 30,
+  QUARTERLY: 90,
+  HALF_YEARLY: 180,
+  YEARLY: 365,
+};
+
+/** 定时工单开工前提醒的接收角色（与后端 UPCOMING_NOTIFY_ROLES 对齐）。 */
+export const UPCOMING_NOTIFY_ROLE_CODES = [
+  'REPAIR_LEADER',
+  'DEPT_MANAGER_SUPERVISING',
+  'CONTRACTOR_LEADER',
+  'OWNER_SITE_REP',
+  'SITE_LEADER',
+  'PROJECT_ADMIN',
+] as const;
+
+/** 结算方式（与 form-templates.md 附表2/3/8 "综合计价法 □ 固定单价法 □" 对应）。 */
+export const SETTLEMENT_METHOD_LABELS: Record<string, string> = {
+  COMPREHENSIVE: '综合计价法',
+  FIXED_UNIT: '固定单价法',
 };

@@ -31,16 +31,24 @@ import { UserStatus } from '../users/user.entity';
 import { TaskStatus, TaskType } from '../domain/task.entity';
 import {
   AddGroupMemberDto,
+  CreateRoleDto,
   CreateUserDto,
   ListAdminTasksQueryDto,
   UpdateConfigDto,
+  UpdateRoleDto,
   UpdateUserDto,
   UpsertContractDto,
-  UpsertContractorDto,
+  UpsertCompanyDto,
+  UpsertMachineryRequestDto,
   UpsertProjectDto,
 } from './admin.dto';
 import { AdminService } from './admin.service';
 import { AdminExcelService } from './admin.excel.service';
+import { FlowDefinitionService } from '../flow/flow-definition.service';
+import {
+  CreateFlowDefinitionDto,
+  UpdateFlowDefinitionDto,
+} from '../flow/flow-definition.dto';
 
 /** 经理级及以上角色（可访问台账/审批）。 */
 const MANAGER_ROLES = [
@@ -93,6 +101,7 @@ export class AdminController {
   constructor(
     private readonly adminService: AdminService,
     private readonly excelService: AdminExcelService,
+    private readonly flowDefinitions: FlowDefinitionService,
   ) {}
 
   private uid(req: Request): number {
@@ -133,30 +142,81 @@ export class AdminController {
     return this.adminService.listRoles();
   }
 
-  // ---------------------------------------------------------------- 外协单位
-
-  @Get('contractors')
+  @Post('roles')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
-  listContractors() {
-    return this.adminService.listContractors();
+  createRole(@Body() dto: CreateRoleDto) {
+    return this.adminService.createRole(dto);
   }
 
-  @Post('contractors')
+  @Put('roles/:id')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
-  createContractor(@Body() dto: UpsertContractorDto) {
-    return this.adminService.createContractor(dto);
+  updateRole(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateRoleDto) {
+    return this.adminService.updateRole(id, dto);
   }
 
-  @Put('contractors/:id')
+  /** 删除角色（连带解除该角色的人员授权）。 */
+  @Delete('roles/:id')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
-  updateContractor(@Param('id', ParseIntPipe) id: number, @Body() dto: UpsertContractorDto) {
-    return this.adminService.updateContractor(id, dto);
+  deleteRole(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.deleteRole(id);
   }
 
-  @Delete('contractors/:id')
+  // ---------------------------------------------------------------- 单位（甲方/乙方）
+
+  @Get('companies')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
-  deleteContractor(@Param('id', ParseIntPipe) id: number) {
-    return this.adminService.deleteContractor(id);
+  listCompanies() {
+    return this.adminService.listCompanies();
+  }
+
+  @Post('companies')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  createCompany(@Body() dto: UpsertCompanyDto) {
+    return this.adminService.createCompany(dto);
+  }
+
+  @Put('companies/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  updateCompany(@Param('id', ParseIntPipe) id: number, @Body() dto: UpsertCompanyDto) {
+    return this.adminService.updateCompany(id, dto);
+  }
+
+  @Delete('companies/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  deleteCompany(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.deleteCompany(id);
+  }
+
+  // ---------------------------------------------------------------- 机械使用申请
+
+  /** 机械使用申请台账（可按项目过滤）。 */
+  @Get('machinery-requests')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  listMachineryRequests(@Query('projectId') projectId?: string) {
+    return this.adminService.listMachineryRequests(
+      projectId ? Number(projectId) : undefined,
+    );
+  }
+
+  @Post('machinery-requests')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  createMachineryRequest(@Body() dto: UpsertMachineryRequestDto) {
+    return this.adminService.createMachineryRequest(dto);
+  }
+
+  @Put('machinery-requests/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  updateMachineryRequest(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpsertMachineryRequestDto,
+  ) {
+    return this.adminService.updateMachineryRequest(id, dto);
+  }
+
+  @Delete('machinery-requests/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  deleteMachineryRequest(@Param('id', ParseIntPipe) id: number) {
+    return this.adminService.deleteMachineryRequest(id);
   }
 
   // ---------------------------------------------------------------- 合同
@@ -304,6 +364,48 @@ export class AdminController {
     return this.adminService.listTasks(query);
   }
 
+  // ---------------------------------------------------------------- 流程定义（T10-03）
+
+  @Get('flow-definitions')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  listFlowDefinitions() {
+    return this.flowDefinitions.list();
+  }
+
+  @Get('flow-definitions/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  getFlowDefinition(@Param('id', ParseIntPipe) id: number) {
+    return this.flowDefinitions.findOne(id);
+  }
+
+  @Post('flow-definitions')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  createFlowDefinition(@Body() dto: CreateFlowDefinitionDto) {
+    return this.flowDefinitions.create(dto);
+  }
+
+  /** 更新定义元信息并整体替换节点与跳转。 */
+  @Put('flow-definitions/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  updateFlowDefinition(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateFlowDefinitionDto,
+  ) {
+    return this.flowDefinitions.update(id, dto);
+  }
+
+  @Post('flow-definitions/:id/publish')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  publishFlowDefinition(@Param('id', ParseIntPipe) id: number) {
+    return this.flowDefinitions.publish(id);
+  }
+
+  @Delete('flow-definitions/:id')
+  @Roles(ROLE_CODE.PROJECT_ADMIN)
+  deleteFlowDefinition(@Param('id', ParseIntPipe) id: number) {
+    return this.flowDefinitions.remove(id);
+  }
+
   // ---------------------------------------------------------------- Excel 导出
 
   @Get('users/export')
@@ -322,11 +424,11 @@ export class AdminController {
     return streamXlsx(buf);
   }
 
-  @Get('contractors/export')
+  @Get('companies/export')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
-  async exportContractors(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
-    const buf = await this.excelService.exportContractors();
-    attachment(res, 'contractors.xlsx');
+  async exportCompanies(@Res({ passthrough: true }) res: Response): Promise<StreamableFile> {
+    const buf = await this.excelService.exportCompanies();
+    attachment(res, 'companies.xlsx');
     return streamXlsx(buf);
   }
 
@@ -392,11 +494,11 @@ export class AdminController {
     return this.excelService.importUsers(file.buffer);
   }
 
-  @Post('contractors/import')
+  @Post('companies/import')
   @Roles(ROLE_CODE.PROJECT_ADMIN)
   @UseInterceptors(FileInterceptor('file'))
-  async importContractors(@UploadedFile() file: Express.Multer.File) {
-    return this.excelService.importContractors(file.buffer);
+  async importCompanies(@UploadedFile() file: Express.Multer.File) {
+    return this.excelService.importCompanies(file.buffer);
   }
 
   @Post('projects/import')

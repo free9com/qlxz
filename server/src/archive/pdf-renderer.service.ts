@@ -236,7 +236,7 @@ export class PdfRendererService {
     y += rowH;
     this.rect(doc, x0, y, CONTENT_W, rowH);
     this.cellText(doc, '外协单位名称及合同编号：', x0, y, 150);
-    const contractLabel = o.contractorName ? `${o.contractorName}${o.contractNo ? ' / ' + o.contractNo : ''}` : o.contractNo;
+    const contractLabel = o.companyName ? `${o.companyName}${o.contractNo ? ' / ' + o.contractNo : ''}` : o.contractNo;
     this.cellText(doc, contractLabel, x0 + 150, y, CONTENT_W / 2 - 150);
     doc.moveTo(x0 + CONTENT_W / 2, y).lineTo(x0 + CONTENT_W / 2, y + rowH).stroke();
     this.cellText(doc, '结算方式：', x0 + CONTENT_W / 2, y, 90);
@@ -368,7 +368,7 @@ export class PdfRendererService {
     // 表下：外协单位名称 / 施受理人签字 / 受理日期
     const footH = 70;
     this.rect(doc, x0, y, CONTENT_W, footH);
-    this.cellText(doc, `外协单位名称：${o.contractorName || ''}`, x0, y, CONTENT_W);
+    this.cellText(doc, `外协单位名称：${o.companyName || ''}`, x0, y, CONTENT_W);
     const contractorLeader = data.signatures.find((s) => s.role === ROLE_CODE.CONTRACTOR_LEADER);
     this.cellText(doc, '施受理人（签字）：', x0, y + 24, half);
     this.drawSignature(doc, this.toSig(contractorLeader), x0 + half - 20, y + 22, half + 20, footH - 22);
@@ -486,7 +486,7 @@ export class PdfRendererService {
     // 行2：外协单位 | 施工工期
     this.rect(doc, x0, y, CONTENT_W, 34);
     this.cellText(doc, '外协单位：', x0, y, 90);
-    this.cellText(doc, o.contractorName, x0 + 90, y, CONTENT_W / 2 - 90);
+    this.cellText(doc, o.companyName, x0 + 90, y, CONTENT_W / 2 - 90);
     doc.moveTo(x0 + CONTENT_W / 2, y).lineTo(x0 + CONTENT_W / 2, y + 34).stroke();
     this.cellText(doc, '施工工期：', x0 + CONTENT_W / 2, y, 90);
     this.cellText(doc, o.constructionDuration, x0 + CONTENT_W / 2 + 90, y, CONTENT_W / 2 - 90);

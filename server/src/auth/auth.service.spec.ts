@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { WechatService } from '../wechat/wechat.service';
 import { UsersService } from '../users/users.service';
@@ -14,6 +15,9 @@ describe('AuthService', () => {
     create: jest.Mock;
     getRoles: jest.Mock;
     findByUsername: jest.Mock;
+    findById: jest.Mock;
+    findByPhone: jest.Mock;
+    searchForDev: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -23,8 +27,13 @@ describe('AuthService', () => {
       create: jest.fn(),
       getRoles: jest.fn(),
       findByUsername: jest.fn(),
+      findById: jest.fn(),
+      findByPhone: jest.fn(),
+      searchForDev: jest.fn().mockResolvedValue([]),
     };
     const jwtService = { signAsync: jest.fn().mockResolvedValue('signed-token') };
+    // 调试登录开关：测试环境视为「非生产」以便覆盖 dev-login 分支。
+    const configService = { get: jest.fn().mockReturnValue(undefined) };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -32,6 +41,7 @@ describe('AuthService', () => {
         { provide: WechatService, useValue: wechatService },
         { provide: UsersService, useValue: usersService },
         { provide: JwtService, useValue: jwtService },
+        { provide: ConfigService, useValue: configService },
       ],
     }).compile();
 
@@ -134,6 +144,59 @@ describe('AuthService', () => {
 
       expect(result.token).toBeNull();
       expect(result.status).toBe(UserStatus.DISABLED);
+    });
+  });
+
+  describe('devLogin', () => {
+    it('按 userId 签发目标用户 token（跳过微信登录）', async () => {
+      usersService.findById.mockResolvedValue({
+        id: 9,
+        openid: 'openid-9',
+        name: '张三',
+        status: UserStatus.ACTIVE,
+      });
+      usersService.getRoles.mockResolvedValue(['SITE_LEADER']);
+
+      const result = await authService.devLogin({ userId: 9 });
+
+      expect(result).toEqual({
+        token: 'signed-token',
+        status: UserStatus.ACTIVE,
+        roles: ['SITE_LEADER'],
+        userId: 9,
+        name: '张三',
+      });
+    });
+
+    it('目标用户未激活时不签发 token', async () => {
+      usersService.findByPhone.mockResolvedValue({
+        id: 10,
+        openid: '',
+        name: '李四',
+        status: UserStatus.PENDING,
+      });
+
+      const result = await authService.devLogin({ phone: '13800000000' });
+
+      expect(result.token).toBeNull();
+      expect(result.status).toBe(UserStatus.PENDING);
+    });
+
+    it('生产环境未显式开启时不可用', async () => {
+      const configService = { get: jest.fn().mockReturnValue('production') };
+      const moduleRef = await Test.createTestingModule({
+        providers: [
+          AuthService,
+          { provide: WechatService, useValue: wechatService },
+          { provide: UsersService, useValue: usersService },
+          { provide: JwtService, useValue: { signAsync: jest.fn() } },
+          { provide: ConfigService, useValue: configService },
+        ],
+      }).compile();
+      const prodService = moduleRef.get(AuthService);
+
+      await expect(prodService.devLogin({ userId: 1 })).rejects.toThrow('Not Found');
+      expect(usersService.findById).not.toHaveBeenCalled();
     });
   });
 });

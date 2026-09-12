@@ -83,8 +83,11 @@ export class ChatService {
 
   // ---------------------------------------------------------------- 权限
 
-  /** 校验用户是否为群成员，非成员抛 Forbidden。 */
+  /** 校验用户是否为群成员，非成员抛 Forbidden。项目管理员拥有所有群权限，直接放行。 */
   async assertMember(groupId: number, userId: number): Promise<void> {
+    if (await this.isAdmin(userId)) {
+      return;
+    }
     const member = await this.membersRepository.findOne({
       where: { groupId, userId },
     });
@@ -102,8 +105,8 @@ export class ChatService {
     return group;
   }
 
-  /** 用户是否为项目管理员（可跨群检索）。 */
-  private async isAdmin(userId: number): Promise<boolean> {
+  /** 用户是否为项目管理员（可跨群检索 / 拥有所有群权限）。 */
+  async isAdmin(userId: number): Promise<boolean> {
     return this.usersService.hasRole(userId, ROLE_CODE.PROJECT_ADMIN);
   }
 
@@ -195,6 +198,11 @@ export class ChatService {
   /** 获取用户在群内的未读数：群内消息 id > 最后已读 id 的数量（不含自己发的）。 */
   async unreadCount(groupId: number, userId: number): Promise<number> {
     await this.assertMember(groupId, userId);
+    return this.countUnread(groupId, userId);
+  }
+
+  /** 未读数计算，不含权限校验；供已完成鉴权的内部流程复用（避免逐群重复鉴权）。 */
+  private async countUnread(groupId: number, userId: number): Promise<number> {
     const state = await this.getReadState(groupId, userId);
     const lastReadId = state?.lastReadMessageId ?? 0;
 
@@ -272,16 +280,25 @@ export class ChatService {
 
   // ---------------------------------------------------------------- 群列表
 
-  /** 列出当前用户加入的群，按最后一条消息时间倒序。 */
+  /** 列出当前用户加入的群（管理员返回所有群），按最后一条消息时间倒序。 */
   async listGroups(userId: number): Promise<GroupSummary[]> {
     const memberships = await this.membersRepository.find({
       where: { userId },
       order: { id: 'ASC' },
     });
+    const joinedGroupIds = new Set(memberships.map((m) => m.groupId));
+
+    let groupIds: number[];
+    if (await this.isAdmin(userId)) {
+      const allGroups = await this.groupsRepository.find({ order: { id: 'ASC' } });
+      groupIds = allGroups.map((g) => g.id);
+    } else {
+      groupIds = memberships.map((m) => m.groupId);
+    }
 
     const summaries: GroupSummary[] = [];
-    for (const m of memberships) {
-      const group = await this.groupsRepository.findOne({ where: { id: m.groupId } });
+    for (const groupId of groupIds) {
+      const group = await this.groupsRepository.findOne({ where: { id: groupId } });
       if (!group) {
         continue;
       }
@@ -290,7 +307,11 @@ export class ChatService {
         .where('m.group_id = :groupId', { groupId: group.id })
         .orderBy('m.id', 'DESC')
         .getOne();
-      const unread = await this.unreadCount(group.id, userId);
+      // groupIds 已按权限过滤，此处无需再逐群鉴权。
+      // 管理员看到的未加入群没有已读记录，未读数无意义，统一按 0 处理。
+      const unread = joinedGroupIds.has(group.id)
+        ? await this.countUnread(group.id, userId)
+        : 0;
 
       summaries.push({
         groupId: group.id,

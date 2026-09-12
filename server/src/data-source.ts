@@ -5,7 +5,7 @@ import { User } from './users/user.entity';
 import { Role } from './domain/role.entity';
 import { UserRole } from './domain/user-role.entity';
 import { Project } from './domain/project.entity';
-import { Contractor } from './domain/contractor.entity';
+
 import { ChatGroup } from './domain/chat-group.entity';
 import { GroupMember } from './domain/group-member.entity';
 import { GroupReadState } from './domain/group-read-state.entity';
@@ -16,7 +16,15 @@ import { ApprovalStep } from './domain/approval-step.entity';
 import { Signature } from './domain/signature.entity';
 import { Attachment } from './domain/attachment.entity';
 import { ScheduledTaskTemplate } from './domain/scheduled-task-template.entity';
+import { ScheduledTaskReminder } from './domain/scheduled-task-reminder.entity';
 import { Config } from './domain/config.entity';
+import { MachineryRequest } from './domain/machinery-request.entity';
+import { FlowDefinition } from './flow/flow-definition.entity';
+import { FlowNode } from './flow/flow-node.entity';
+import { FlowSkip } from './flow/flow-skip.entity';
+import { FlowInstance } from './flow/flow-instance.entity';
+import { FlowTask } from './flow/flow-task.entity';
+import { FlowHisTask } from './flow/flow-his-task.entity';
 import { Position } from './domain/position.entity';
 import { Department } from './domain/department.entity';
 import { Company } from './domain/company.entity';
@@ -41,7 +49,6 @@ export default new DataSource({
     Role,
     UserRole,
     Project,
-    Contractor,
     Contract,
     ContractAttachment,
     ChatGroup,
@@ -54,7 +61,15 @@ export default new DataSource({
     Signature,
     Attachment,
     ScheduledTaskTemplate,
+    ScheduledTaskReminder,
     Config,
+    MachineryRequest,
+    FlowDefinition,
+    FlowNode,
+    FlowSkip,
+    FlowInstance,
+    FlowTask,
+    FlowHisTask,
     Position,
     Department,
     Company,

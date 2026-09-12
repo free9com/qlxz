@@ -27,6 +27,7 @@
 - 消息类型：文本 / 图片 / 视频 / 文件 / **工单卡片**。
 - 消息永久留存；图片 ≤10MB、视频 ≤200MB。
 - 检索：按群 + 时间范围 + 关键字；仅管理员和本群成员可查本群。
+- 权限：项目管理员（PROJECT_ADMIN）拥有所有群权限——可跨群查看/检索消息，不受群成员身份限制。
 - 未读红点。
 
 ## 4. "@" 工单交互
@@ -63,7 +64,7 @@
 - 支持上传盖章件照片（非必填），PDF 存档时作附件页。
 
 ### 5.2 B 线（定时保养/免费工单）：②→③→④
-- ② 由**定时器**（周/月/季度模板，后台可配）或**项目管理员手动**生成，**维修班长确认**后正式派发。
+- ② 由**定时器**（周/月/季度/半年/年模板，后台可配）或**项目管理员手动**生成，**维修班长确认**后正式派发。
 
 ### 5.3 通用状态机
 
@@ -89,7 +90,7 @@
 
 ## 7. 数据模型（核心实体）
 
-`User`(id, openid, name, phone) · `Role` + `UserRole`（多对多）· `Project` · `Contractor`（外协单位）· `ChatGroup`(project_id) · `GroupMember` · `Message`(group_id, sender_id, type, content, ref_task_id) · `Task`(type[1-4], project_id, group_id, parent_id, status, amount_estimate…) · `TaskSegment`(task_id, author_id, content, media[]) —— 单据③多方填写段落 · `ApprovalStep`(task_id, step_role, assignee_id, action, acted_at) · `Signature`(task_id, user_id, role, image_key, signed_at) · `Attachment`(task_id/segment_id, kind[image|video|seal], key, watermarked) · `ScheduledTaskTemplate`(project_id, cycle, payload) · `Config`(fee_threshold…)
+`User`(id, openid, name, phone) · `Role` + `UserRole`（多对多）· `Project` · `Company`（单位：甲方业主/乙方外协）· `ChatGroup`(project_id) · `GroupMember` · `Message`(group_id, sender_id, type, content, ref_task_id) · `Task`(type[1-4], project_id, group_id, parent_id, status, amount_estimate…) · `TaskSegment`(task_id, author_id, content, media[]) —— 单据③多方填写段落 · `ApprovalStep`(task_id, step_role, assignee_id, action, acted_at) · `Signature`(task_id, user_id, role, image_key, signed_at) · `Attachment`(task_id/segment_id, kind[image|video|seal], key, watermarked) · `ScheduledTaskTemplate`(project_id, cycle, payload) · `Config`(fee_threshold…)
 
 ## 8. 非目标（MVP 明确不做）
 

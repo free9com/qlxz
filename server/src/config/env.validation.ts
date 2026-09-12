@@ -6,6 +6,14 @@ export class EnvironmentVariables {
   @IsString()
   NODE_ENV?: string;
 
+  /**
+   * 调试登录开关（跳过微信 code2session 直接按 userId/phone 签发 token）。
+   * 默认：非生产环境开启、生产关闭；生产环境确需调试时显式设为 true。
+   */
+  @IsOptional()
+  @IsString()
+  DEV_LOGIN_ENABLED?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -60,7 +68,7 @@ export class EnvironmentVariables {
   @IsNotEmpty()
   WECHAT_SECRET!: string;
 
-  /** 订阅消息模板 ID（T07 催办/每日摘要；缺失则降级不发送）。 */
+  /** 订阅消息模板 ID（催办/每日摘要/定时工单开工前提醒；缺失则降级不发送）。 */
   @IsOptional()
   @IsString()
   WECHAT_TEMPLATE_REMIND?: string;
@@ -68,6 +76,10 @@ export class EnvironmentVariables {
   @IsOptional()
   @IsString()
   WECHAT_TEMPLATE_SUMMARY?: string;
+
+  @IsOptional()
+  @IsString()
+  WECHAT_TEMPLATE_UPCOMING?: string;
 
   @IsOptional()
   @IsString()

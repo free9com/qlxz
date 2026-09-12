@@ -159,9 +159,9 @@ function inMemoryRepo<T extends { id: number }>(seed: T[]) {
         ) ?? null
       );
     }),
-    find: jest.fn(async (opts: { where: Record<string, unknown> }) => {
+    find: jest.fn(async (opts?: { where?: Record<string, unknown> }) => {
       return rows.filter((r) =>
-        Object.entries(opts.where).every(
+        Object.entries(opts?.where ?? {}).every(
           ([k, v]) => (r as unknown as Record<string, unknown>)[k] === v,
         ),
       );
@@ -191,6 +191,8 @@ describe('ChatService', () => {
     readStates.rows.length = 0;
     messages.rows.length = 0;
     jest.clearAllMocks();
+    // 恢复默认实现，避免 mockResolvedValue 在用例间泄漏。
+    usersService.hasRole.mockResolvedValue(false);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -210,6 +212,21 @@ describe('ChatService', () => {
     const msg = messages.create(m);
     return messages.save(msg);
   }
+
+  describe('权限校验', () => {
+    it('群成员通过校验', async () => {
+      await expect(service.assertMember(1, 10)).resolves.toBeUndefined();
+    });
+
+    it('非群成员被拒', async () => {
+      await expect(service.assertMember(1, 999)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('项目管理员（非本群成员）放行', async () => {
+      usersService.hasRole.mockResolvedValue(true);
+      await expect(service.assertMember(1, 999)).resolves.toBeUndefined();
+    });
+  });
 
   describe('发送消息', () => {
     it('群成员可发文本消息', async () => {
@@ -369,6 +386,36 @@ describe('ChatService', () => {
     it('用户无任何群时返回空数组', async () => {
       const list = await service.listGroups(999);
       expect(list).toEqual([]);
+    });
+
+    it('管理员返回所有群（含未加入的群）', async () => {
+      groups.rows.push({ id: 2, projectId: 2, name: '项目B' } as ChatGroup);
+      // 用户 999 未加入任何群，但管理员应能看到全部群。
+      usersService.hasRole.mockResolvedValue(true);
+
+      const list = await service.listGroups(999);
+      expect(list.map((g) => g.groupId).sort((a, b) => a - b)).toEqual([1, 2]);
+    });
+
+    it('管理员：已加入群计未读，未加入群未读为 0', async () => {
+      groups.rows.push({ id: 2, projectId: 2, name: '项目B' } as ChatGroup);
+      // 用户 10 只加入群 1；两个群各有一条他人消息。
+      await seedMessage({ groupId: 1, senderId: 20, type: MessageType.TEXT, content: '群1消息' });
+      await seedMessage({ groupId: 2, senderId: 20, type: MessageType.TEXT, content: '群2消息' });
+      usersService.hasRole.mockResolvedValue(true);
+
+      const list = await service.listGroups(10);
+      const g1 = list.find((g) => g.groupId === 1);
+      const g2 = list.find((g) => g.groupId === 2);
+      expect(g1?.unread).toBe(1);
+      expect(g2?.unread).toBe(0);
+    });
+
+    it('普通用户只看到已加入的群', async () => {
+      groups.rows.push({ id: 2, projectId: 2, name: '项目B' } as ChatGroup);
+
+      const list = await service.listGroups(10);
+      expect(list.map((g) => g.groupId)).toEqual([1]);
     });
   });
 });

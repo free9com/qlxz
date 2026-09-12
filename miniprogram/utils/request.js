@@ -10,6 +10,8 @@ const { getToken, login, clearSession } = require('./auth');
 function request(options) {
   const { url, method = 'GET', data, header = {} } = options;
   const token = getToken();
+  // 401 重登只允许一次，避免 token 永远拿不到时无限递归。
+  const retried = options._retried === true;
 
   return new Promise((resolve, reject) => {
     wx.request({
@@ -23,10 +25,14 @@ function request(options) {
       },
       success: async (resp) => {
         if (resp.statusCode === 401) {
+          if (retried) {
+            clearSession();
+            return reject(new Error('登录已过期，请重新进入小程序'));
+          }
           // 尝试重登后重试一次。
           try {
             await login();
-            return resolve(request(options));
+            return resolve(request({ ...options, _retried: true }));
           } catch (err) {
             clearSession();
             return reject(err);

@@ -5,10 +5,11 @@ import { ApprovalStep } from '../domain/approval-step.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment } from '../domain/attachment.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { Config } from '../domain/config.entity';
 import { User } from '../users/user.entity';
 import { ChatModule } from '../chat/chat.module';
+import { FlowModule } from '../flow/flow.module';
 import { PdfFontService } from './pdf-font.service';
 import { PdfRendererService } from './pdf-renderer.service';
 import { ArchiveService } from './archive.service';
@@ -29,11 +30,13 @@ import { ArchiveController } from './archive.controller';
       Signature,
       TaskSegment,
       Attachment,
-      Contractor,
+      Company,
       Config,
       User,
     ]),
     ChatModule,
+    // 审批轨迹改从流程引擎读取（单据①）。
+    FlowModule,
   ],
   controllers: [ArchiveController],
   providers: [PdfFontService, PdfRendererService, ArchiveService],

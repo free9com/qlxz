@@ -50,7 +50,7 @@ export default function TaskDetail() {
     return null;
   }
 
-  const { task, steps, signatures, segments, attachments, contractor } = detail;
+  const { task, steps, signatures, segments, attachments, company } = detail;
 
   // 当前待审批节点（审批单的 PENDING 第一步）。
   const pendingStep = steps.find((s) => s.action === 'PENDING');
@@ -138,8 +138,11 @@ export default function TaskDetail() {
           <Descriptions.Item label="任务名称">{task.taskName || '-'}</Descriptions.Item>
           <Descriptions.Item label="任务类别">{task.taskCategory || '-'}</Descriptions.Item>
           <Descriptions.Item label="金额估算">{task.amountEstimate ? `¥${task.amountEstimate}` : '-'}</Descriptions.Item>
-          <Descriptions.Item label="外协单位">{contractor?.name ?? '-'}</Descriptions.Item>
-          <Descriptions.Item label="合同编号">{task.contractNo || contractor?.contractNo || '-'}</Descriptions.Item>
+          <Descriptions.Item label="是否免费工单">
+            {task.isFree ? <Tag color="green">免费（免审批）</Tag> : <Tag color="orange">付费</Tag>}
+          </Descriptions.Item>
+          <Descriptions.Item label="外协单位">{company?.name ?? '-'}</Descriptions.Item>
+          <Descriptions.Item label="合同编号">{task.contractNo || company?.contractNo || '-'}</Descriptions.Item>
           <Descriptions.Item label="结算方式">{task.settlementMethod || '-'}</Descriptions.Item>
           <Descriptions.Item label="经办部门">{task.handlingDept || '-'}</Descriptions.Item>
           <Descriptions.Item label="经办人">{task.handlerName || '-'}</Descriptions.Item>

@@ -9,8 +9,9 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { Project } from './project.entity';
-import { Contractor } from './contractor.entity';
+import { Company } from './company.entity';
 import { ChatGroup } from './chat-group.entity';
+import { ScheduledTaskTemplate } from './scheduled-task-template.entity';
 import { User } from '../users/user.entity';
 
 /** 单据类型 ① 任务审批单 / ② 任务单 / ③ 工程量确认单 / ④ 完工验收单 */
@@ -102,16 +103,16 @@ export class Task {
 
   /** 外协单位（从上游单据或 B 线模板继承） */
   @Column({
-    name: 'contractor_id',
+    name: 'company_id',
     type: 'int',
     nullable: true,
-    comment: '外协单位 ID（关联 contractors.id，从上游单据或模板继承）',
+    comment: '外协单位 ID（关联 companys.id，从上游单据或模板继承）',
   })
-  contractorId!: number | null;
+  companyId!: number | null;
 
-  @ManyToOne(() => Contractor, { onDelete: 'RESTRICT', nullable: true })
-  @JoinColumn({ name: 'contractor_id' })
-  contractor!: Contractor | null;
+  @ManyToOne(() => Company, { onDelete: 'RESTRICT', nullable: true })
+  @JoinColumn({ name: 'company_id' })
+  company!: Company | null;
 
   /** 单据编号（对应样表"编号"栏） */
   @Column({
@@ -278,6 +279,21 @@ export class Task {
   })
   source!: string;
 
+  /**
+   * 是否免费工单（免单据①审批）。
+   *
+   * 与 `source` 冗余：B 线（SCHEDULED / MANUAL_ADMIN）默认 true，A 线（MANUAL）默认 false。
+   * 冗余是为了台账筛选、Excel 导出、PDF 统计可以直接命中一个布尔列，
+   * 而不必每次判断 `source IN (...)`。创建时由 TaskEngine 按 source 自动置位，也可显式覆盖。
+   */
+  @Column({
+    name: 'is_free',
+    type: 'boolean',
+    default: false,
+    comment: '是否免费工单（免单据①审批；B 线默认 true，A 线 false）',
+  })
+  isFree!: boolean;
+
   /** 维修班长确认时间（B 线待确认工单；确认后正式派发转 IN_PROGRESS） */
   @Column({
     name: 'confirmed_at',
@@ -286,6 +302,30 @@ export class Task {
     comment: '维修班长确认时间（确认后正式派发，状态转 IN_PROGRESS）',
   })
   confirmedAt!: Date | null;
+
+  /**
+   * 来源定时模板（批量生成按「模板 + 计划开工时间」去重，列表据此关联模板展示）。
+   * 手工发起与管理员手动生成的工单为空。
+   */
+  @Column({
+    name: 'template_id',
+    type: 'int',
+    nullable: true,
+    comment: '来源定时模板 ID（关联 scheduled_task_templates.id；批量生成按此去重）',
+  })
+  templateId!: number | null;
+
+  /**
+   * 外键名与迁移 018 保持一致：TypeORM 默认会按「表名+列名」生成哈希名，
+   * 与迁移里手写的名字不一致时，dev 的 synchronize 会试图 DROP 迁移建的外键同名索引而报错
+   * （Cannot drop index ... needed in a foreign key constraint），导致服务起不来。
+   */
+  @ManyToOne(() => ScheduledTaskTemplate, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({
+    name: 'template_id',
+    foreignKeyConstraintName: 'FK_tasks_template_id',
+  })
+  template!: ScheduledTaskTemplate | null;
 
   /** PDF 归档对象存储 key（归档后写入；下载据此读取） */
   @Column({

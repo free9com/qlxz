@@ -2,25 +2,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
-  createContractor,
-  deleteContractor,
-  listContractors,
-  updateContractor,
+  createCompany,
+  deleteCompany,
+  listCompanies,
+  updateCompany,
 } from '../api/admin';
-import type { Contractor, ContractorSide } from '../api/types';
+import type { Company, CompanySide } from '../api/types';
 import ExcelActions from '../components/ExcelActions';
 
-export default function Contractors() {
-  const [items, setItems] = useState<Contractor[]>([]);
+export default function Companies() {
+  const [items, setItems] = useState<Company[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState<Contractor | null>(null);
+  const [editing, setEditing] = useState<Company | null>(null);
   const [form] = Form.useForm();
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setItems(await listContractors());
+      setItems(await listCompanies());
     } finally {
       setLoading(false);
     }
@@ -36,7 +36,7 @@ export default function Contractors() {
     setModalOpen(true);
   };
 
-  const openEdit = (c: Contractor) => {
+  const openEdit = (c: Company) => {
     setEditing(c);
     form.setFieldsValue(c);
     setModalOpen(true);
@@ -45,9 +45,9 @@ export default function Contractors() {
   const handleSubmit = async () => {
     const values = await form.validateFields();
     if (editing) {
-      await updateContractor(editing.id, values);
+      await updateCompany(editing.id, values);
     } else {
-      await createContractor(values);
+      await createCompany(values);
     }
     message.success('已保存');
     setModalOpen(false);
@@ -55,7 +55,7 @@ export default function Contractors() {
   };
 
   const handleDelete = async (id: number) => {
-    await deleteContractor(id);
+    await deleteCompany(id);
     message.success('已删除');
     void load();
   };
@@ -67,15 +67,19 @@ export default function Contractors() {
       title: '公司性质',
       dataIndex: 'side',
       width: 100,
-      render: (side: ContractorSide) =>
+      render: (side: CompanySide) =>
         side === 'PARTY_A' ? <Tag color="blue">甲方</Tag> : <Tag color="green">乙方</Tag>,
     },
     { title: '合同编号', dataIndex: 'contractNo' },
-    { title: '联系方式', dataIndex: 'contact' },
+    {
+      title: '联系人及联系方式',
+      dataIndex: 'contactPerson',
+      render: (v: string | null) => v ?? '-',
+    },
     {
       title: '操作',
       key: 'action',
-      render: (_: unknown, record: Contractor) => (
+      render: (_: unknown, record: Company) => (
         <Space>
           <a onClick={() => openEdit(record)}>编辑</a>
           <Popconfirm title="确认删除？" onConfirm={() => handleDelete(record.id)}>
@@ -93,18 +97,18 @@ export default function Contractors() {
           刷新
         </Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-          新增外协单位
+          新增单位
         </Button>
         <ExcelActions
-          exportUrl="/admin/contractors/export"
-          importUrl="/admin/contractors/import"
+          exportUrl="/admin/companies/export"
+          importUrl="/admin/companies/import"
           onImported={load}
         />
       </Space>
       <Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={{ pageSize: 20 }} />
 
       <Modal
-        title={editing ? '编辑外协单位' : '新增外协单位'}
+        title={editing ? '编辑单位' : '新增单位'}
         open={modalOpen}
         onOk={handleSubmit}
         onCancel={() => setModalOpen(false)}
@@ -130,7 +134,7 @@ export default function Contractors() {
           <Form.Item name="contractNo" label="合同编号">
             <Input />
           </Form.Item>
-          <Form.Item name="contact" label="联系方式">
+          <Form.Item name="contactPerson" label="联系人及联系方式">
             <Input />
           </Form.Item>
         </Form>

@@ -21,7 +21,7 @@ Page({
     id: null,
     myId: null,
     myRoles: [],
-    detail: null, // { task, steps, signatures, segments, attachments, contractor }
+    detail: null, // { task, steps, signatures, segments, attachments, company }
     loading: true,
     // 签名弹层
     signVisible: false,
@@ -40,6 +40,7 @@ Page({
     canSign: [], // 我可签的角色列表（未签）
     canComplete: false,
     canEditSegment: false, // 单据③且我是可编辑角色
+    canConfirm: false, // B 线：班长确认管理员/定时派发的工单
   },
 
   onLoad(options) {
@@ -100,6 +101,10 @@ Page({
       const editRoles = ['REPAIR_LEADER', 'CONTRACTOR_LEADER', 'CONTRACTOR_WORKER', 'OWNER_SITE_REP', 'SITE_LEADER'];
       const canEditSegment = task.type === TASK_TYPE.QUANTITY && myRoles.some((r) => editRoles.includes(r));
 
+      // B 线：管理员/定时生成的工单停留在 PENDING_CONFIRM，由维修班长确认后正式派发。
+      const canConfirm =
+        task.status === 'PENDING_CONFIRM' && myRoles.includes('REPAIR_LEADER');
+
       const mine = detail._segments.find((s) => s.isMine);
       this.setData({
         detail,
@@ -111,6 +116,7 @@ Page({
         canSign,
         canComplete,
         canEditSegment,
+        canConfirm,
         loading: false,
       });
     } catch (err) {
@@ -130,6 +136,18 @@ Page({
       this.loadDetail();
     } catch (err) {
       wx.showToast({ title: err.message || '提交失败', icon: 'none' });
+    }
+  },
+
+  // B 线：维修班长确认派发（PENDING_CONFIRM → IN_PROGRESS）
+  async confirm() {
+    try {
+      await ensureLogin();
+      await api.confirmTask(this.data.id);
+      wx.showToast({ title: '已确认派发', icon: 'success' });
+      this.loadDetail();
+    } catch (err) {
+      wx.showToast({ title: err.message || '确认失败', icon: 'none' });
     }
   },
 

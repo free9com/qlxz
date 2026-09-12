@@ -51,6 +51,9 @@ export default function Users() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<AdminUser | null>(null);
   const [form] = Form.useForm();
+  // 0 表示“全部”，antd 的 pageSize 只接受数字，因此自行受控。
+  const [pageSize, setPageSize] = useState(50);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async (target: 'all' | 'pending') => {
     setLoading(true);
@@ -67,6 +70,7 @@ export default function Users() {
   }, []);
 
   useEffect(() => {
+    setPage(1);
     void load(tab === 'all' ? 'all' : 'pending');
   }, [tab, load]);
 
@@ -97,6 +101,8 @@ export default function Users() {
           phone: values.phone,
           roles: values.roles,
           status: values.status,
+          // 空串表示清空账号；undefined/null 表示不改动。
+          ...(values.username != null ? { username: values.username } : {}),
           ...(values.password ? { password: values.password } : {}),
         });
         message.success('已更新');
@@ -180,6 +186,21 @@ export default function Users() {
           ]}
         />
         <Space>
+          <Select
+            value={pageSize}
+            onChange={(v) => {
+              setPageSize(v);
+              setPage(1);
+            }}
+            style={{ width: 120 }}
+            options={[
+              { value: 10, label: '10 条/页' },
+              { value: 20, label: '20 条/页' },
+              { value: 50, label: '50 条/页' },
+              { value: 100, label: '100 条/页' },
+              { value: 0, label: '全部' },
+            ]}
+          />
           <Button icon={<ReloadOutlined />} onClick={() => load(tab === 'all' ? 'all' : 'pending')}>
             刷新
           </Button>
@@ -194,7 +215,20 @@ export default function Users() {
         </Space>
       </Space>
 
-      <Table rowKey="id" columns={columns} dataSource={users} loading={loading} pagination={{ pageSize: 20 }} />
+      <Table
+        rowKey="id"
+        columns={columns}
+        dataSource={users}
+        loading={loading}
+        pagination={{
+          current: page,
+          pageSize: pageSize === 0 ? Math.max(users.length, 1) : pageSize,
+          showSizeChanger: false,
+          showTotal: (t) => `共 ${t} 条`,
+          hideOnSinglePage: false,
+          onChange: setPage,
+        }}
+      />
 
       <Modal
         title={editing ? '编辑用户' : '新增用户'}

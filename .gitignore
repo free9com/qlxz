@@ -43,3 +43,23 @@ server/storage/
 # ---- font binaries (large; place manually or via LFS) ----
 server/assets/fonts/*.ttf
 server/assets/fonts/*.ttc
+
+# ---- database dumps (contain real user data) ----
+backup/
+
+# ---- org seed data (contains real person names / PII) ----
+server/seed-*.cjs
+server/org-data.js
+
+# ---- local push helper (exposes remote account) ----
+push-github.ps1
+sanitize-dump.ps1
+
+# ---- wechat devtools per-developer config ----
+miniprogram/project.private.config.json
+
+# ---- shell redirection / run artifacts ----
+$null
+server/.server-run.err
+server/.tmp-test.mjs
+server/jest-all.txt

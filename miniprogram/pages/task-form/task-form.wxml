@@ -50,5 +50,7 @@
     </picker>
   </view>
 
-  <button class="btn-submit" disabled="{{submitting}}" bindtap="submit">保存草稿</button>
+  <button class="btn-submit" disabled="{{submitting}}" bindtap="submit">
+    {{isAdmin ? '派发' : '保存草稿'}}
+  </button>
 </view>

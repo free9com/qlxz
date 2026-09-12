@@ -32,7 +32,7 @@ export class CreateTaskDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  contractorId?: number;
+  companyId?: number;
 
   @IsOptional()
   @IsNumber()
@@ -164,6 +164,18 @@ export class ListTasksQueryDto {
   @IsOptional()
   @IsString()
   status?: string;
+}
+
+/** 「我的」页工单范围：ACTIVE 进行中 / HISTORY 已完成。 */
+export enum MyTaskScope {
+  ACTIVE = 'ACTIVE',
+  HISTORY = 'HISTORY',
+}
+
+export class ListMyTasksQueryDto {
+  @IsOptional()
+  @IsEnum(MyTaskScope)
+  scope?: MyTaskScope;
 }
 
 export class UploadAttachmentBodyDto {

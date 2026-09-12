@@ -41,9 +41,17 @@ const FIELD_DEFS = {
   ],
 };
 
+// 项目管理员「派发免费工单」字段（B 线：跳过单据①，仅需任务名称/类别/内容）。
+const ADMIN_FIELDS = [
+  { key: 'taskName', label: '任务名称', type: 'text', required: true },
+  { key: 'taskCategory', label: '任务类别', type: 'picker', options: ['维修', '保养', '改造'] },
+  { key: 'taskContent', label: '任务内容/要求', type: 'textarea' },
+];
+
 Page({
   data: {
     groupId: null,
+    groupName: '',
     type: null,
     typeLabel: '',
     fields: [],
@@ -51,19 +59,32 @@ Page({
     submitting: false,
     // 父单据（②③④可携带 parentId）
     parentId: null,
+    // 项目管理员派发免费工单模式（区别于班长发起单据）
+    isAdmin: false,
   },
 
   onLoad(options) {
-    const type = Number(options.type);
+    // 导航栏标题展示群名称（缺省时回退到单据类型）。
+    const groupName = decodeURIComponent(options.name || '');
+    const isAdmin = options.admin === '1';
     const groupId = Number(options.groupId);
+    if (isAdmin) {
+      const form = {};
+      for (const f of ADMIN_FIELDS) form[f.key] = '';
+      this.setData({ isAdmin, groupId, groupName, fields: ADMIN_FIELDS, form, typeLabel: '派发免费工单' });
+      wx.setNavigationBarTitle({ title: groupName || '派发免费工单' });
+      return;
+    }
+
+    const type = Number(options.type);
     const parentId = options.parentId ? Number(options.parentId) : null;
     const fields = FIELD_DEFS[type] || [];
     const form = {};
     for (const f of fields) {
       form[f.key] = '';
     }
-    this.setData({ groupId, type, typeLabel: taskTypeLabel(type), fields, form, parentId });
-    wx.setNavigationBarTitle({ title: taskTypeLabel(type) });
+    this.setData({ isAdmin, groupId, groupName, type, typeLabel: taskTypeLabel(type), fields, form, parentId });
+    wx.setNavigationBarTitle({ title: groupName || taskTypeLabel(type) });
   },
 
   onInput(e) {
@@ -84,7 +105,7 @@ Page({
   },
 
   async submit() {
-    const { groupId, type, form, fields, parentId, submitting } = this.data;
+    const { groupId, type, form, fields, parentId, submitting, isAdmin } = this.data;
     if (submitting) return;
 
     // 必填校验。
@@ -93,6 +114,29 @@ Page({
         wx.showToast({ title: `请填写${f.label}`, icon: 'none' });
         return;
       }
+    }
+
+    // 管理员派发免费工单：直接生成待班长确认的②任务单，无草稿态。
+    if (isAdmin) {
+      this.setData({ submitting: true });
+      try {
+        await ensureLogin();
+        const task = await api.generateManualTask({
+          groupId,
+          taskName: form.taskName,
+          taskCategory: form.taskCategory,
+          taskContent: form.taskContent,
+        });
+        wx.showToast({ title: '已派发，待班长确认', icon: 'success' });
+        setTimeout(() => {
+          wx.redirectTo({ url: `/pages/task-detail/task-detail?id=${task.id}` });
+        }, 600);
+      } catch (err) {
+        wx.showToast({ title: err.message || '派发失败', icon: 'none' });
+      } finally {
+        this.setData({ submitting: false });
+      }
+      return;
     }
 
     const payload = {

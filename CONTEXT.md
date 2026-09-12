@@ -8,7 +8,7 @@
 | # | 决策 | 结论 |
 |---|------|------|
 | Q1 | 载体 | 微信小程序 |
-| Q2 | MVP 边界 | 核心闭环：聊天 + @工单 + 四类单据流转 + 手写签名 + PDF 存档 + PC 基础工单管理；**不做**可视化工作流编排（流程代码固化），定时工单在 MVP 内 |
+| Q2 | MVP 边界 | 核心闭环：聊天 + @工单 + 四类单据流转 + 手写签名 + PDF 存档 + PC 基础工单管理；**不做**可视化编排与动态表单（流程改为数据驱动：定义/节点/跳转落库，网关按条件表达式选路），定时工单在 MVP 内 |
 | Q3 | 组织角色 | PC 后台管理员手工录入；外协单位为少数固定合作方 |
 | Q4 | 技术栈 | 后端 NestJS（+ MySQL + Redis + 对象存储待确认）；部署待确认 |
 | Q5 | 视频取证 | MVP 做录像上传（时间戳水印防篡改）；实时直播放二期 |
@@ -43,7 +43,7 @@
 |---|------|------|
 | Q12 | 驳回/撤回 | 驳回→回到发起人"草稿"态，改完重新提交、审批链从头走；无人审批时发起人可撤回；单据 3 驳回后各方已填内容保留，各自只能改自己的 |
 | Q13 | 时效 | 超时 24h/48h 各催办一次（订阅消息）；无自动通过，系统只记录时间戳 |
-| Q14 | 定时/免费工单 | 支持 周/月/季度 周期，后台可配置模板；**定时器自动生成 或 项目管理员手动生成**；生成后**维修班长确认**再正式派发 |
+| Q14 | 定时/免费工单 | 支持 周/月/季度/半年/年 周期，后台可配置模板；**定时器自动生成 或 项目管理员手动生成**；生成后**维修班长确认**再正式派发 |
 | Q15 | PC 端 | 管理员 + 经理级可在 PC 审批/看台账；前端 **React + Ant Design** |
 | Q16 | 聊天留存 | 消息永久留存；图片 ≤10MB、视频 ≤200MB；支持按群+时间+关键字检索，仅管理员和本群成员可查 |
 
@@ -67,6 +67,232 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
 - 后端：`server/src/admin/`（用户/角色/外协单位/项目/群成员/配置/跨群台账管理）、`POST /auth/password-login`（PC 账号密码登录）、用户表新增 `username`/`password_hash`、migration seed 12 角色 + 初始管理员 `admin/admin123`、CORS 启用。
 - 前端：`admin-web/`（React + Vite + AntD + TS），登录 + 8 个管理页（用户/角色/外协单位/项目/群成员/工单台账/定时模板/聊天检索/系统配置）。
 - 验证：后端 105 测试通过；前端 `npm run build` 通过。
+
+### T07 补全 · 定时器自动生成工单（2026-08-31 完成）
+- 接入 `@nestjs/schedule` v5.0.1（CJS 版，兼容当前 Jest 配置）：`ScheduleModule.forRoot()` 启用调度，`ScheduleService.generateScheduledTasks()` 每日 05:00（`SCHEDULE_GENERATE_CRON` 环境变量可覆盖 cron）扫描到期模板生成 ②任务单（PENDING_CONFIRM 待班长确认）。
+- 复用现有 `generateFromTemplates` 的 lastGeneratedAt 周期判定，重复触发天然幂等；手动触发端点 `POST /schedule/run/generate` 保留。
+- 注意：进程内调度，需服务端进程常驻；单实例部署无重复生成问题（多实例需加分布式锁）。
+- 验证：ScheduleService 单测 12 通过（含新增 cron 入口测试）。
+
+### T07 修复 · 占位系统用户（2026-08-31 完成）
+- 问题：定时生成 `creatorId=0` 触发 `tasks.creator_id` 外键约束失败；`chat_messages.sender_id` 同样不允许 0。
+- 修复：新 migration `1723700000015-SeedSystemUser` seed `username='system'` 占位用户（不可登录），`ScheduleService` 懒加载并缓存其 id 作为定时工单 `creatorId`（自然兼容下游 chat 消息 senderId）。
+- 坑：该用户 `openid` 必须用专用值 `'system'`——`users.openid` 有唯一索引，0004 已用 `openid=''` 插入 admin，沿用 `''` 会让 `INSERT IGNORE` 静默失败（0 行，migration 却记成功）。已手动补插（id=4）。
+- 部署：升级后**必须** `npm run migration:run` 应用新迁移，否则"立即生成 / 05:00 cron"会因占位用户缺失抛错。
+- 验证：ScheduleService 单测 13 通过（含新增"使用占位系统用户作 creatorId"断言）；全量 124 测试 + build 全绿。
+
+### T07 补全 · 模板操作列 + 指定生成时间（2026-08-31 完成）
+- 前端定时模板表格新增每行"操作"列：**修改 / 删除 / 生成定时工单**；"修改"复用新建模板弹窗（`PATCH /schedule/templates/:id`），"删除"带二次确认（`DELETE /schedule/templates/:id`）。
+- "生成定时工单"弹出弹窗**必选生成时间**（`POST /schedule/templates/:id/generate`，body `{ at }`）：该时间作为工单计划开工时间（`plannedStartAt`），并重置模板 `lastGeneratedAt` 使后续自动周期从该时间起算；手动触发不受周期到期限制。
+- 后端新增 `UpdateTemplateDto` / `GenerateTemplateDto`（`at` 为 ISO 8601，缺省取当前时刻），三个端点均限项目管理员。
+- 验证：ScheduleService 单测 21 通过（新增 8 条：更新/删除/指定时间生成/权限门禁）；后端 build + 前端 `npm run build` 全绿。
+
+### T07 补全 · 定时工单列表（2026-08-31 完成）
+- 定时模板页工具栏"立即生成定时工单"改为**"定时工单"**，点击弹出该项目定时工单全景列表（Segmented 切换 全部/已生成/计划生成）。
+- 后端新增 `GET /schedule/tasks?projectId=`（`ListScheduledTasksQueryDto`）+ `ScheduleService.listScheduledTasks()`：合并两类数据——**已生成**（该项目 `source=SCHEDULED` 的②任务单，带编号/工单状态/生成时间/计划开工时间）+ **计划生成**（启用模板按 `lastGeneratedAt + 周期天数` 推算的下次计划，未生成过则为 null 表示下次定时扫描即生成；禁用模板不列入）。
+- 原"立即生成"能力保留在弹窗内（"立即生成到期工单"，仍走 `POST /schedule/run/generate`），生成后自动刷新列表。
+- 验证：ScheduleService 单测 31 通过（新增 2 条列表用例）；后端全量 134 测试 + 前端 `npm run build` 全绿。
+
+### T07 修正 · 定时模板字段归属（2026-09-01 完成）
+- 决策：**外协单位 / 合同编号 = 项目属性**（项目确定即定），模板中"保留但默认带出项目值、可覆盖"；**结算方式不进模板也不进项目**，生成工单后由维修班长在工单确认页填写；**金额估算**属单次工单估算，仍逐模板配置。
+- 前端：模板弹窗移除"结算方式"；弹窗内切换"所属项目"自动带出该项目的乙方单位与合同编号（`projectDefaultsOf`），编辑模板时已存值优先、缺失回落项目值；原先"选外协单位带出单位合同编号"逻辑删除（合同编号以项目关联合同为准）。
+- 后端：`AdminService.ProjectItem` / `decorateProject` 补 `contractNo`（join 关联合同）；`ScheduleService` 注入 `projectsRepository`/`contractsRepository`，新增 `applyProjectDefaults()`——模板未配置（含历史模板）时生成工单继承项目的 `contractedCompanyId` 与合同编号，`generateFromTemplates` / `generateTemplateNow` / `generateManual` 三条生成路径均生效。
+- 验证：ScheduleService 单测新增 3 条项目属性兜底用例；后端全量 156 测试 + 前端 `npm run build` 全绿。
+- **坑（已踩）**：给 service 新增 `@InjectRepository(X)` 时，必须同步把实体加进所在模块的 `TypeOrmModule.forFeature([...])`，否则 Nest DI 解析失败、整个后端起不来（表现为所有接口 502/登录失败）。**单测发现不了**——`Test.createTestingModule` 是手工 `useValue` 提供仓库的；`nest build` 也不报错。本次漏注册 `Project`/`Contract` 导致后端崩溃，已补。
+- 另注：`nest build` 产物在 `dist/src/main.js`（不是 `dist/main.js`），后台启动时用 `node dist/src/main`。
+
+### 单位表合并（2026-09-01 完成）
+- 背景：`contractors`（单位表，甲方/乙方，有完整 CRUD + 前端页面 + Excel 导入导出）与 `companys`（公司表，仅实体 + 建表迁移，无任何代码使用）语义重复。0007 迁移注释原本写明「不新建 companys 表」，0008 却建了它。
+- 决策：**保留 `companys` 作为唯一单位表，删除 `contractors`**，所有关联重定向到 `companys`。
+- 迁移 `1723700000016-MergeContractorsIntoCompanys`：
+  1. `companys` 补 `contract_no`、`side` 两列；2. `contractors` 数据并入（同名单位不重复插入，`contact` → `contact_person`）；3. `tasks.contractor_id` → `tasks.company_id`、`projects.contracted_company_id`/`client_company_id` 外键全部改指向 `companys(id)` 并按新 id 重映射；4. 定时模板 `payload.contractorId` → `payload.companyId`；5. 删 `contractors` 表。
+- 全栈重命名：`Contractor` → `Company`、`ContractorSide` → `CompanySide`、REST `/admin/contractors` → `/admin/companies`、前端页面 `Contractors.tsx` → `Companies.tsx`（菜单「外协单位」→「单位管理」，同时管甲方/乙方）。
+- **注意**：`ROLE_CODE.CONTRACTOR_WORKER` / `CONTRACTOR_LEADER`（外协员工/外协负责人）是**角色编码**，与单位表无关，保持原名未动。
+- 部署：升级后**必须** `npm run migration:run` 应用 016，否则新代码（引用 `companys`）连旧库（只有 `contractors`）会全部报错。
+- 验证：后端 159 测试 + 前端 `npm run build` 全绿。
+- 踩坑（MySQL 8.4.11）：`UPDATE t SET x = ... WHERE JSON_EXTRACT(col, '$.k') IS NOT NULL` 会报
+  ER_PARSE_ERROR 1064（同样语句换成 `SELECT` 却正常，疑似 8.4 解析器行为）。迁移里改用
+  `col->'$.k'` 语法糖并拆成 JSON_SET / JSON_REMOVE 两条语句，已验证可用。
+- 踩坑（synchronize）：dev 的 `synchronize: true` 会抢在迁移前改表（本库就是先把
+  `tasks.contractor_id` 改成了 `company_id`、给 `companys` 补了 `contract_no`/`side`、
+  并删掉了 projects 的两个外键），但**不会**删掉无实体对应的 `contractors` 表。
+  迁移 016 已按"列/表存在才做"逐段守卫，两种库状态下跑都正确。
+
+### 组织架构重新 seed · 公司领导（2026-09-02 完成）
+- 背景：此前 seed 的 242 条 PENDING 用户（含旧「公司领导」6 人）与用户新提供的组织架构图不符，已按新图全量清空重来。
+- 处理：新脚本 `server/seed-leadership.cjs`（沿用 `seed-org.cjs` / `seed-ops.cjs` 的干跑 + `--apply` 约定）：
+  1. 写前自动备份 `users` / `user_roles` 全表到 `backup/before-leadership-reseed-<时间戳>.sql`；
+  2. 删除所有 `status='PENDING'` 用户（`user_roles` 由外键 `ON DELETE CASCADE` 级联）；
+  3. 复用已有部门「公司领导」(id=3) 与职位「副总经理」(id=5)，新建 4 个职位；
+  4. 写入图 1 的 6 位领导，openid 用 `pending_0001..0006`，status=PENDING。
+- 现状：users 只剩 3 条真实账号（id=1 微信 `yh` / id=2 `admin` / id=4 定时占位 `system`）+ 6 位 PENDING 领导（id=244~249）。
+- **坑（已踩）**：备份时 `String(Date)` 会产出 `Thu Oct 04 1973 00:00:00 GMT+0800 (中国标准时间)` 这类串，MySQL 解析不了、备份等于废的。必须手工格式化成 `YYYY-MM-DD HH:mm:ss.mmm`（脚本内 `sqlLiteral()` 已处理）。
+- `server/org-data.js` 的 leadership 名单已同步为新 6 人（旧名单作废），否则重跑 `seed-org.cjs` 会把旧名字写回去。**注意**：该文件的 departments 块仍是图 2 的旧数据，尚未按新图校准。
+- 验证：脚本干跑/实跑均通过，无 lint 错误。
+
+### 清理 id>249 的用户（2026-09-02 完成）
+- 背景：leadership reseed 之后又按另一张组织架构图写进了 55 条 PENDING 用户（id=250~304，部门为
+  协调与服务 / 委管综合管理处 / 维修一班 / 维修二班 / 信息组 / 综合班组），本轮不需要。
+- 处理：备份到 `backup/before-delete-users-after249-2026-09-02T17-24-39.sql`（users 55 条 /
+  user_roles 0 条），随后删除这 55 条。9 张外键子表（user_roles / group_members / messages /
+  signatures / approval_steps / tasks / task_segments / projects / group_read_states）命中均为 0 行，
+  无业务数据受累。
+- 现状：users 9 条 = 3 条真实账号（id=1 微信 `yh` / id=2 `admin` / id=4 `system`）+ 6 位 PENDING
+  领导（id=244~249）。删除时建的部门/职位未清理（留待确认）。
+
+### 设备部 seed（2026-09-02 完成）
+- 脚本 `server/seed-equipment.cjs`（沿用干跑 + `--apply` + 写前备份约定），写入 58 人。
+- 部门树：绍兴柯桥水务集团有限公司 → **设备部**(id=42) → 能源智慧管控中心(id=43, 16 人) /
+  **维修中心**(id=37, 直属 1 人) → 维修一班(38, 17) / 维修二班(39, 10) / 信息班(40, 3) / 综合组(41, 5)；
+  设备部直属 6 人。
+- 复用/调整已有部门：维修中心原本直挂根部门，已改挂到设备部下；空部门「信息组」→「信息班」、
+  「综合班组」→「综合组」（保留 id，不动外键）。
+- openid 用 `pending_0100`~`pending_0157`（避开已用过的 0001~0061 段），users 现共 67 条
+  （PENDING 64 条）。备份：`backup/before-equipment-seed-2026-09-02T17-34-47.sql`。
+- **图实差 2 人**：图标注设备部 60 人、维修二班 12 人，但维修二班只列出 10 个姓名，故实写 58 人。
+- 未标职位的 沈红军 / 金伟强 按同班补为「维修一班(机修工)」；吴张典 按原图标注为「维修三班(机修工)」。
+
+### 定时模板表格：项目外键列 + 开始/完成时间（2026-09-03 完成）
+- PC 后台 `/templates` 模板表格：新增常驻「项目」列（模板 `project_id` 外键指向 projects，展示项目名；原先仅在"全选所有项目"视图出现）；「上次生成」列改名「开始时间」；新增「完成时间」列。
+- 后端字段：`scheduled_task_templates.last_generated_at` → `start_at`（开始时间，语义不变，仍是周期计时起点、生成工单时写入），新增 nullable 的 `completed_at`（完成时间）。迁移 `1723700000017-TemplateStartCompletedAt`。
+- **注意**：dev 环境 `synchronize: true`，必须先跑迁移再启动服务，否则 synchronize 会直接 DROP 掉 `last_generated_at`（历史开始时间丢失）。
+- 全栈同步：实体 + 迁移 + `CreateTemplateDto`/`UpdateTemplateDto`（`IsDateString`，传 null 清空）+ `ScheduleService`（创建/修改/生成/列表；`ScheduledTaskItem.lastGeneratedAt` → `startAt` 并补 `completedAt`）+ Excel 导入导出新增「开始时间」「完成时间」两列（新增 `parseDateTimeCell`，兼容 Date / Excel 序列号 / `YYYY-MM-DD[ HH:mm[:ss]]` 字符串）+ 前端类型与模板弹窗（两个 DatePicker，留空即清空）。
+- 验证：后端全量 159 测试通过；前后端 `tsc --noEmit` 全绿。
+
+### 定时工单：按区间批量生成 + 开工前一周提醒（2026-09-03 完成）
+- **批量生成**：PC 后台 `/templates` 每行「生成定时工单」由「生成 1 个」改为「按区间批量生成」——弹窗带出模板的开始/完成时间作为区间（可临时调整，**不写回模板**），按周期推出区间内每一期，各生成一个 ②任务单（`plannedStartAt` = 该期时间点，状态 `PENDING_CONFIRM`）。
+  - 新端点 `POST /schedule/templates/:id/generate-range`（`GenerateTemplateRangeDto`：`from`/`until`/`notifyLeadDays`），`ScheduleService.generateTemplateRange()`；原单条端点 `POST /:id/generate` 保留。
+  - **幂等**：按「模板 + 计划开工时间」判重，已存在的期次计入 `skipped`，重复点击不会刷出重复工单。判重依赖新增的 `tasks.template_id`。
+  - 区间无终点（模板没填完成时间且未传 `until`）→ 400；`until < from` → 400；期次上限 1000（防御误填超大区间）。
+  - 生成后把模板 `startAt` 推进到**本批最后一期**，否则 cron 会把已批量生成的区间再生成一遍。
+- **开工前提醒**：新表 `scheduled_task_reminders`（task_id 唯一，notify_at / sent_at / recipient_count / sent_count）。
+  - 生成工单时写入 `notifyAt = plannedStartAt - notifyLeadDays`（默认 7 天，可在模板弹窗按模板配置，新列 `scheduled_task_templates.notify_lead_days`）。**已过提醒窗口的期次不写提醒**（不补发过期提醒）。
+  - `NotificationService.sendUpcomingTaskReminders(now)` + `@Cron` 每天 09:00（`SCHEDULE_REMINDER_CRON` 可覆盖）扫描「未发且到期」记录，向工单所在群内 **维修班长/主管部门经理/外协负责人/业主现场代表/现场负责人/项目管理员**（`UPCOMING_NOTIFY_ROLES`）推送订阅消息，发后写 `sentAt`（幂等）。手动触发端点 `POST /schedule/run/upcoming-reminders`。
+  - 接收人按 `group_members` ∩ `user_roles` ∩ 提醒角色三表查询，按 user_id 去重（一人多角色只推一次）。
+  - 微信新增订阅模板类型 `UPCOMING_TASK` → 环境变量 `WECHAT_TEMPLATE_UPCOMING`（未配置则静默降级为不发送，不阻断业务）。
+- **已知边界**：`generateFromTemplates`（每日 05:00 cron）是「到期当天才生成」，当期工单没有提前提醒；提前提醒只对**批量生成 / 指定未来时间生成**的未来期次生效。批量区间走完后，后续由 cron 生成的工单同理不再有提前提醒（如需覆盖，可再批量生成一次后续区间）。
+- 前端：定时工单列表新增「开工前提醒」列（提醒时间 + 已推送/待推送标签），弹窗工具栏新增「立即发送开工提醒」；定时模板 Excel 导入导出新增「开工前提醒(天)」列。
+- 迁移 `1723700000018-ScheduledTaskReminders`（`tasks.template_id` + FK、`notify_lead_days`、提醒表）。**部署必须 `npm run migration:run`**。
+- 验证：后端全量 179 测试通过（新增 15 条：批量生成 10 + 提醒 5）；前后端 `tsc --noEmit` + `npm run build` 全绿。
+
+### 坑（已踩）：迁移手写外键名 ≠ TypeORM 自动生成的名字 → dev 的 synchronize 起不来
+- **现象**：`tasks` 加了 `@ManyToOne` 关系后，后端起不来、无限重试
+  `QueryFailedError: Cannot drop index 'FK_tasks_template_id': needed in a foreign key constraint`。
+  前端表现为 vite 代理报 `ECONNREFUSED 127.0.0.1:3000`，`/admin/*` 全部 502。
+- **原因**：迁移里手写的外键名（`FK_tasks_template_id`）与 TypeORM 按「表名+列名」哈希出的名字
+  （如 `FK_ebc3a360…`）不一致。MySQL 会自动为外键建同名索引，TypeORM 因为不认识这个名字
+  就试图 DROP 该索引，MySQL 又以外键仍在用为由拒绝 → 死循环。
+- **修法**：在实体里用 `@JoinColumn({ name: 'x_id', foreignKeyConstraintName: '迁移里那个名字' })`
+  **显式指定外键名**，让迁移与 synchronize 用同一个名字。新增外键关系时一并检查 `scheduled_task_reminders`
+  这类新表——本库 dev 是 `synchronize: true`，表往往先被 synchronize 建出来（带哈希名），
+  迁移的 `hasTable` 判断会直接跳过建表，于是两边更不一致。
+- **副作用**：多个 `nest start --watch` 实例同时跑会各自跑 synchronize，把表结构反复改写、
+  日志刷屏。排查时先 `Get-CimInstance Win32_Process -Filter "Name='node.exe'"` 确认只有一个后端实例。
+- 遗留待删：`server/dev-out.log`、`server/dev-err.log`（排查时重定向产生的，删命令被审批拦下未成功）。
+
+### 项目列表：点击群名进入群聊（2026-09-07 完成）
+- `/projects` 的「群」列由静态 `群 #id` 标签改为**可点击链接**，文案取真实群名（`listGroups()` 建 groupId→name 映射，取不到时回落 `群 #id`），点击跳 `/groups/:groupId`。
+- 新增群聊页 `admin-web/src/pages/GroupChat.tsx`：群信息（名称/群 ID/所属项目）+ 两个 Tab——**聊天记录**（`GET /chat/groups/:groupId/messages` 倒序取最近 100 条，可"加载更早"翻页；支持关键字 + 日期范围检索走 `/search`；工单卡片消息可点进 `/tasks/:id`）、**群成员**（`/admin/groups/:groupId/members`）。
+- 前端 `api/admin.ts` 新增 `listGroupMessages()`；`App.tsx` 注册 `/groups/:groupId` 路由；`AppLayout` 中 `/groups` 菜单高亮归到「项目管理」。
+- 权限说明：这两个 chat 端点受 `GroupMemberGuard` 保护，但 `ChatService.assertMember` 对**项目管理员**放行，PC 后台 admin 可访问。
+- 验证：前端 `npm run build` 全绿。
+
+### 工单性质：免费 / 付费（2026-09-10 完成）
+- 术语澄清：**「免费工单」= 免单据①审批（走 B 线 ②→③→④）**，与金额是否为 0 **无关**；B 线工单同样可以带金额估算。
+  「付费工单」= A 线，必须走 ① 审批链；审批链长短才由 `amount_estimate` 与 `fee_threshold` 决定。
+- 决策（三选一，选 C）：新增显式布尔列 `tasks.is_free`，与 `source` **刻意冗余**，换取台账筛选 / Excel 导出 / PDF 统计能直接命中一列，不必每次写 `source IN ('SCHEDULED','MANUAL_ADMIN')`。
+- 判定规则：`source ∈ {SCHEDULED, MANUAL_ADMIN}` → `isFree = true`；`MANUAL`（默认）→ `false`。由 `TaskEngineService.createTask()` 按 source 自动置位，调用方可用 `isFree` 显式覆盖（导出 `isBLineSource()`）。
+- 迁移 `1723700000019-AddTaskIsFree`：加列 + **回填存量**（`source IN (...)` → 1）。已按仓库惯例守卫「列存在才 ADD」，因为 dev 的 `synchronize: true` 会抢先把列建出来（本次即如此，未守卫会报 `ER_DUP_FIELDNAME` 且迁移不落库、回填不执行）。
+- 全栈：实体 + 迁移 + 台账 `GET /admin/tasks?isFree=true|false` + Excel 导出新增「是否免费工单」列 + PC 台账筛选下拉与列表列 + PC/小程序详情页展示。查询串是字符串，DTO 用 `@Transform` 转布尔（否则 `'false'` 会被判真）。
+- **部署必须 `npm run migration:run`**（019），否则新代码查 `is_free` 直接报错。
+- 验证：后端全量 192 测试通过（新增 4 条 isFree 置位用例）；前端 `npm run build` 全绿。
+
+### T10-02 · 流程条件表达式求值器（2026-09-12 完成）
+- 新增 `server/src/flow/condition-expression.ts`（引擎内核第一块，纯函数、无 I/O、无 Nest 模块）：
+  `evaluateCondition(expression, variables)` 手写词法 + 递归下降解析，**不使用 `eval` / `new Function`**。
+- 语法：`操作数 比较符 操作数`，`AND` / `OR` 连接，`AND` 优先于 `OR`，**不支持括号**（写了会抛错，不会静默选分支）。
+- 白名单变量仅 `amount` / `feeThreshold` / `taskType` / `projectId`；未授权变量、缺取值、类型不匹配、语法错、空表达式一律抛 `ConditionError`——**宁可阻断推进，也不静默选错分支**。
+- **不短路**：`AND` / `OR` 两侧都先求值。否则左侧已定局时右侧的「缺变量」会被掩盖，配置错误就查不出来了（已有测试锁定该行为）。
+- 未做 `validateCondition()`：当前没有调用方（定义编辑页要等 T10-03），需要时再加，避免在 seam 上放未被使用的 API。
+- 验证：`condition-expression.spec.ts` 14 用例全绿（真/假/AND/OR/优先级/字符串/未授权/缺值/语法错/类型不匹配/空串/未闭合/不短路）；`tsc --noEmit` 通过；全量 20 套件 206 测试通过。
+
+### T10-01 · 决策记录：Q2 修订 + ADR-002（2026-09-12 完成）
+- `CONTEXT.md` Q2 由「不做可视化工作流编排（流程代码固化）」改为「不做可视化编排与动态表单（流程改为数据驱动：定义/节点/跳转落库，网关按条件表达式选路）」。
+- 新增 `docs/ADR-002-approval-flow-engine.md`：记录采用 Warm-Flow 式内核的理由、三个已放弃方案（Flowable/Camunda、代码固化小修、第三方表达式库）、四项明确不做（可视化设计器、动态表单、独立办理人表、转办委派加签）、以及「PDF 版式 1:1」硬约束。
+
+### T10-03 · 流程定义侧三表与后台维护（2026-09-12 完成）
+- 新表 `flow_definitions` / `flow_nodes` / `flow_skips`，实体放在 **`server/src/flow/`**（不是 `domain/`）——引擎是独立内核，六张引擎表后续都放这里，不放进业务 `domain/`。
+- 迁移 `1723700000020-AddFlowDefinitionTables`，**守卫式**：建表 / 建索引 / 建外键前一律查 `information_schema`，因为 dev `synchronize: true` 会抢先建表（本库即如此）。
+- **实体不声明 `@ManyToOne`**，只有 `definitionId` 列 + 显式索引名，外键完全由迁移维护——规避 CONTEXT.md 记的「手写外键名 ≠ TypeORM 哈希名 → synchronize 死循环 DROP INDEX」坑。
+- 定义维护逻辑放在新建的 `FlowDefinitionService`（`server/src/flow/`，由 `FlowModule` 导出、`AdminModule` imports），**没有**塞进 `AdminService`：后者有 `admin.service.spec.ts`，加构造依赖会让既有套件的 `Test.createTestingModule` DI 失败。
+- 接口：`GET/POST /admin/flow-definitions`、`GET/PUT/DELETE /admin/flow-definitions/:id`、`POST /:id/publish`，全部限项目管理员。PUT 在**一个事务里整体替换** nodes 与 skips；只传 nodes 时旧 skips 一并清空，避免留下悬空边。
+- `findPublishedByCode()` 只命中「已发布且激活」的定义，同编码多版本取最新——ticket 04 启动实例时用它。
+- 前端：新增 `FlowDefinitions.tsx`（定义列表 + 弹窗内 Form.List 编辑节点与跳转，角色下拉复用已有 `listRoles()`），路由 `/flow-definitions`，菜单「流程定义」。未新增任何依赖。
+- 验证：`flow-definition.service.spec.ts` 13 用例（含级联清理、整体替换、发布态过滤、悬空边拒绝）；后端 21 套件 219 测试通过；`tsc --noEmit` 与前端 `npm run build` 通过；迁移已在库上执行。
+- **已知缺口**：`skip_condition` 只做长度与 trim，未做语法校验（没有 `validateCondition` 入口）；`node_ratio`、`ext` 已建列但 UI 不暴露，留给 05 / 09。
+
+### T10-04 · 引擎运行侧：实例 / 待办 / 历史（2026-09-12 完成）
+- 新表 `flow_instances` / `flow_tasks` / `flow_his_tasks`，迁移 `1723700000021-AddFlowRuntimeTables`（同样守卫式）。至此六张引擎表齐了：定义侧 3 张（03）+ 运行侧 3 张。
+- 引擎门面 `FlowEngineService`（`server/src/flow/flow-engine.service.ts`）对外**只有四个入口**：`start(flowCode, businessId, variable)` / `complete(taskId, operatorId, approve, message, role)` / `listTasks(instanceId)` / `listHistory(instanceId)`。
+- **推进一律读实例里的 `def_json` 快照，不读实时定义表**——这是「改定义不影响在途审批」的实现方式，已有测试锁定（启动后改实时定义，实例仍按快照走）。
+- **办理人校验只比对角色编码**：待办携带 `permission_flag`（来自节点），`complete` 传 `role` 校验。引擎**不碰** `group_members` / `user_roles`，与业务的唯一联系是 `businessId` 这个不透明字符串——守住「引擎不认识工单」。
+- 流转语义：PASS 推进到下一节点，走到 END 节点则实例 COMPLETED；REJECT 退回目标节点、实例置 REJECTED、**不生成新待办**（重提由调用方重新 `start`）。待办办完即归档进历史并从 `flow_tasks` 删除，待办表只留存量。
+- 多条分支同时成立时**报错而不是随便挑一条**（网关选路属 ticket 05），避免静默走错分支。
+- 验证：`flow-engine.service.spec.ts` 9 用例（串行链全生命周期 / 归档 / 越权拒绝 / 驳回回退 / 快照隔离 / 条件不成立）；后端 22 套件 228 测试通过，`tsc --noEmit` 通过；迁移已在库上执行。
+- **注意**：`flow_tasks` 尚未建 `reminded_at` / `remind_count`，那是 ticket 10 的事。
+
+### T10-05 · 互斥网关与并行会签（2026-09-12 完成）
+- 迁移 `1723700000022-AddFlowAssigneeFields`：`flow_tasks.assignee_id`（待办归属人）+ `flow_instances.participants`（参与者名单 JSON `[{userId, roles}]`）。
+- **互斥网关**（`node_type=3`）：**恰好一条**分支的条件成立才走；0 条 → 报错（**不静默走默认分支**）；多条 → 报错（无法唯一定位）。网关节点**自身不产生待办**，引擎穿过它直到落在真正的办理节点或结束节点（`resolveThroughGateways`，带成环检测）。
+- **并行 = 会签节点**（不是 BPMN 的 fork/join）：一个节点 `permission_flag` 配多个角色，按参与者名单展开为**一人一条待办**；`node_ratio` 控制通过比例（空或 ≥1 = 需全部通过）。
+- **兼任多角色只签一次**（Q10 的引擎侧实现）：`dedupeByUser` 按 userId 去重，合并其命中的角色写进该待办的 `permission_flag`——签一次即覆盖其所有角色，PDF 栏位复用同一签名（ticket 09 接）。
+- **会签语义**：达到比例才推进，剩余未签待办归档为 `skip_type=NONE`「会签已达比例，无需签署」并删除；**驳回不看比例**，一人驳回即整单退回，其余归档为 `REJECT`「已被驳回，无需再签」。
+- **办理人校验加固**：待办带了 `assignee_id` 时必须是本人办理，非本人 `Forbidden`；无归属人时才退回按角色校验。
+- 参与者由**调用方**以名单传入，引擎只做角色匹配与去重——仍然不碰 `group_members` / `user_roles`，「引擎不认识工单」这条没破。
+- 验证：`flow-engine.service.spec.ts` 共 18 用例（04 的 9 条 + 网关 3 条 + 会签 6 条）；后端 22 套件 237 测试通过，`tsc --noEmit` 通过；迁移已在库上执行。
+- **没做的事**：BPMN 式的 fork/join（成对分叉/汇合网关分到不同分支再汇聚）未实现——四类单据没有这个需求，②③④ 的并行签名用会签节点已覆盖。真需要时再扩。
+
+### T10-06 · 种子定义与语义等价回归锁（2026-09-12 完成）
+- 种子数据**单一数据源**放在 `server/src/flow/flow-definitions.seed.ts`（TS 模块），迁移 `1723700000023-SeedFlowDefinitions` 直接 import 它写入——**没有**在 SQL 里再抄一份，避免两份真相漂移。迁移经 ts-node 运行，可以 import TS 模块。
+- 五条定义（全部已发布）：`TASK_APPROVAL_BELOW` / `TASK_APPROVAL_ABOVE` / `TASK_SIGN` / `QUANTITY_SIGN` / `ACCEPTANCE_SIGN`。① 的两条链靠 **flowCode 区分**而不是靠条件表达式（对应旧的 `approvalChainForAmount()`，由调用方按金额选码）。
+- **金额阈值不进定义**：种子里没有任何金额数字，仍从 `configs.fee_threshold` 读——已用测试锁住「任何 skip_condition 都不出现 4 位以上数字」。
+- 每个审批节点都带一条 REJECT 边指回 start，对应既有「驳回回草稿、整链作废」语义；签署节点不配 `node_ratio` = 需全部签署。
+- **回归锁** `flow-definitions.seed.spec.ts` 29 用例：五条定义与旧 `APPROVAL_CHAIN_BELOW/ABOVE`、`SIGN_ROLES_TASK/QUANTITY/ACCEPTANCE` 逐条等价；外加完整性（唯一开始/结束节点、节点编码唯一、跳转两端存在、start 可达 end）。**旧常量在该测试通过前不得删除**（ticket 12 才清）。
+- 验证：后端 23 套件 266 测试通过，`tsc --noEmit` 通过；迁移已在库上执行（5 条定义 / 21 节点 / 24 跳转）。
+- 下一步 07 可以直接 `start({ flowCode: 'TASK_APPROVAL_BELOW', businessId: 'task:123', participants: [...] })`。
+
+### T10-07 · 单据①审批改走引擎（2026-09-12 完成）
+- **第一次真正切换业务读写路径**。`TaskEngineService` 注入 `FlowEngineService`，`submitTask` / `approveStep` / `withdrawTask` 三个方法对单据①改调引擎；`TasksModule` imports `FlowModule`。
+- 关联键 `businessIdOf(taskId) = 'task:<id>'`。引擎侧新增三个中性查询：`findByBusinessId` / `cancelByBusinessId` / `describe`。
+- 金额分支改为按阈值选 `FLOW_CODE.APPROVAL_BELOW` / `APPROVAL_ABOVE`（阈值仍从 `configs.fee_threshold` 读、以流程变量传入）；`approvalChainForAmount` 已从工单引擎移除。
+- 流程态 → 业务态映射集中在 `approveStep`：`COMPLETED→已完成`、`REJECTED→草稿`、`RUNNING→进行中`。**工单状态不再编码审批进度**；`PENDING_CONFIRM` 是 B 线业务态，未迁入引擎。
+- 重提语义：提交前先 `cancelByBusinessId` 作废上一轮实例 → 审批链从头生成（Q12）。撤回：引擎有历史即拒绝，否则作废实例回草稿。
+- **`approval_steps` 改为引擎状态的投影**：`syncApprovalSteps()` 每次流转后整表重建，节点取自定义快照的 MIDDLE 节点按 seq 排序；有待办 = PENDING，有历史 = APPROVED/REJECTED，整单被驳回时未到达节点一律 REJECTED（沿用「剩余节点作废」）。**引擎是唯一真相**，这张表退化为读模型，`getDetail` 与 PDF 暂不受影响，09/12 再切。
+- **测试工具**：新增 `server/src/flow/flow-engine.test-harness.ts` —— 真实引擎 + 内存 Repository + 种子定义打桩，两个工单 spec 复用。**刻意不用 no-op mock**，否则「生成 4 个审批节点」这类断言等于没验证到引擎。
+- 坑：`syncApprovalSteps` 会 `delete()` 整表重建，旧 `stepsRepo` mock 没有 `delete`，需补。错误文案沿用旧的「当前节点需角色 X，而非 Y」以免前端/断言失配。
+- 验证：23 套件 / 266 测试全绿，既有 20 条工单引擎断言（4 节点链、驳回回草稿+剩余作废、重提重新生成、撤回门禁、阈值可配）在真实引擎下全部仍然成立；`tsc --noEmit` 通过。
+
+### T10-08 · 单据②③④签署改走引擎（2026-09-12 完成）
+- **关键语义修正**：②③④ 的签署定义从「单个会签节点」改为「**每个签署角色一个节点、按 PDF 渲染顺序串联**」（`TASK_SIGN`/`QUANTITY_SIGN` 各 3 个签署节点，`ACCEPTANCE_SIGN` 5 个）。
+  - 原因：既有语义是「**每个角色都有人签**」，而 05 的会签是「**每个有资格的人都得签**」——某角色若有两个人持有，会签会要求两人都签，属回归。按角色拆节点与旧行为完全等价。
+  - 附带好处：节点顺序天然对齐 Q20 的「外协 → 业主」PDF 渲染顺序。
+  - 迁移 `1723700000024-ReseedSignatureDefinitions` 重建这三条定义的节点与跳转（当时尚无实例引用，安全替换）。
+- `submitTask` 对②③④ 启动签署链（`flowCodeForType`：`TASK_SIGN` / `QUANTITY_SIGN` / `ACCEPTANCE_SIGN`），提交前同样先作废上一轮实例。
+- `signTask`：仍写 `signatures` 表（**签名图是取证材料，引擎不关心**），然后调 `advanceSigning()` 推进引擎，完成本次签署人命中的**所有**签署节点。
+- **修掉一个既有隐患**：Q10「兼任多角色只签一次」——旧实现虽然只留一条签名记录，但 `role` 被写成最后签的那个，导致另一个角色在齐备判定里永不覆盖（旧代码其实签不满）。现在 `SignInput.roles` 可传操作者全部角色，一次签署覆盖其所有角色节点，齐备判定正确通过。
+- `completeSigning` 增加幂等：引擎在最后一次签署时已转完成态时直接返回（否则会因状态不是 IN_PROGRESS 而抛错）。
+- 单据③分段锁定与越权拦截未受影响（与引擎无关）；待办查询四张单据口径统一走 `listTasks`。
+- 验证：23 套件 / 266 测试全绿，既有「签署齐备后完成」「同一人签署两个角色只保留一条签名记录」等断言在真实引擎下仍成立；`tsc --noEmit` 通过；迁移已执行（签名定义 5/5/7 节点）。
+- **遗留**：`signatures` 表仍是签名图的唯一存储，未做成引擎投影（引擎不承载取证材料，这是刻意的）；09 做 PDF 映射时直接读它即可。
+
+### T10-09 · PDF 落位元数据与装配层映射（2026-09-12 完成）
+- 节点扩展属性 `flow_nodes.ext` 存 PDF 落位 `{ slot, row }`（Q17）：使用部门意见 `USING_DEPT` / 实施部门意见 `IMPL_DEPT` / 分管领导审批 `DIVISION_LEADER` / 总经理审批 `GENERAL_MANAGER`。低于阈值时两位副总**同 slot 不同 row**（栏内两个签名），总经理栏不被占用。迁移 `1723700000025-SeedFlowPdfSlotMeta`（只填空值，不覆盖人工调整）。
+- `ArchiveService.buildArchiveData` 的审批链数据**改从流程引擎读取**：`buildApprovalRenders()` 取定义快照的办理节点按 `seq` 排序，已办理的取办理人/意见/时间，未办理的留空。输出的 `ApprovalRender[]` 形状与改造前完全一致——**`pdf-renderer.service.ts` 一行未改**。
+- `ArchiveModule` imports `FlowModule`；`archive.service.spec.ts` 复用 `flow-engine.test-harness` 注入真实引擎。
+- 回归：种子定义新增 Q17 落位断言（两位副总同栏不同行、低额链不含 `GENERAL_MANAGER`），均取自 SPEC Q17 这一已知真值，不是从代码反推。
+- **签名图仍读 `signatures` 表**，没做成引擎投影——签名图是取证材料，引擎不承载，这是刻意的边界。
+- 验证：23 套件 / 269 测试通过，`tsc --noEmit` 通过；迁移 0025 已执行（8 个节点带上落位元数据）。
+- **尚未验证的部分**：真正的「新旧两路渲染逐字段一致」golden 对比还没做（需要真实字体 + 同一批 fixture 跑两遍 PDF 并比对）。当前只能保证装配层输出的 `ArchiveData` 结构不变；PDF 字节级回归建议在有样表可对照时补一个 golden 测试。
 
 ## 行动项（用户侧）
 1. 完成小程序企业认证 + 工信部备案（原始 ID `gh_d1ffdf155884`）

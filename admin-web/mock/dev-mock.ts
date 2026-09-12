@@ -208,7 +208,9 @@ function seedUsers(): MockUser[] {
 
 let users: MockUser[] = seedUsers();
 
-const roles = [
+let nextRoleId = 100;
+
+let roles = [
   { id: 1, code: 'REPAIR_LEADER', name: '维修班长', createdAt: now(), updatedAt: now() },
   { id: 2, code: 'DEPT_MANAGER_SUPERVISING', name: '主管部门经理', createdAt: now(), updatedAt: now() },
   { id: 3, code: 'DEPT_MANAGER_CONTRACT', name: '合同管理部门经理', createdAt: now(), updatedAt: now() },
@@ -223,21 +225,21 @@ const roles = [
   { id: 12, code: 'PROJECT_ADMIN', name: '项目管理员', createdAt: now(), updatedAt: now() },
 ];
 
-interface MockContractor {
+interface MockCompany {
   id: number;
   name: string;
   contractNo: string;
-  contact: string;
+  contactPerson: string | null;
   side: 'PARTY_A' | 'PARTY_B';
   createdAt: string;
   updatedAt: string;
 }
 
-let contractors: MockContractor[] = [
-  { id: 1, name: '天工机电安装有限公司', contractNo: 'HT-2026-001', contact: '王强', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
-  { id: 2, name: '华东建工集团', contractNo: 'HT-2026-002', contact: '刘洋', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
-  { id: 3, name: '晟达装饰工程公司', contractNo: 'HT-2026-003', contact: '赵敏', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
-  { id: 4, name: '恒信置业有限公司', contractNo: 'HT-2026-100', contact: '陈静', side: 'PARTY_A', createdAt: now(), updatedAt: now() },
+let companies: MockCompany[] = [
+  { id: 1, name: '天工机电安装有限公司', contractNo: 'HT-2026-001', contactPerson: '王强', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
+  { id: 2, name: '华东建工集团', contractNo: 'HT-2026-002', contactPerson: '刘洋', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
+  { id: 3, name: '晟达装饰工程公司', contractNo: 'HT-2026-003', contactPerson: '赵敏', side: 'PARTY_B', createdAt: now(), updatedAt: now() },
+  { id: 4, name: '恒信置业有限公司', contractNo: 'HT-2026-100', contactPerson: '陈静', side: 'PARTY_A', createdAt: now(), updatedAt: now() },
 ];
 
 interface MockContract {
@@ -676,6 +678,73 @@ export default function devMock(): Plugin {
           sendJson(200, roles);
           return;
         }
+        if (method === 'POST' && url === '/admin/roles') {
+          void readBody(req).then((buf) => {
+            try {
+              const body = JSON.parse(buf.toString('utf-8') || '{}');
+              const code = String(body.code ?? '').trim().toUpperCase();
+              const name = String(body.name ?? '').trim();
+              if (!code || !name) {
+                sendJson(400, { message: '角色编码和名称不能为空' });
+                return;
+              }
+              if (roles.some((r) => r.code === code)) {
+                sendJson(409, { message: `角色编码 ${code} 已存在` });
+                return;
+              }
+              const role = { id: nextRoleId++, code, name, createdAt: now(), updatedAt: now() };
+              roles = [...roles, role];
+              sendJson(200, role);
+            } catch {
+              sendJson(400, { message: '无效请求体' });
+            }
+          });
+          return;
+        }
+        const roleIdMatch = url.match(/^\/admin\/roles\/(\d+)$/);
+        if (roleIdMatch) {
+          const id = Number(roleIdMatch[1]);
+          const role = roles.find((r) => r.id === id);
+          if (!role) {
+            sendJson(404, { message: '角色不存在' });
+            return;
+          }
+          if (method === 'PUT') {
+            void readBody(req).then((buf) => {
+              try {
+                const body = JSON.parse(buf.toString('utf-8') || '{}');
+                const oldCode = role.code;
+                if (body.code !== undefined) {
+                  const code = String(body.code).trim().toUpperCase();
+                  if (roles.some((r) => r.code === code && r.id !== id)) {
+                    sendJson(409, { message: `角色编码 ${code} 已存在` });
+                    return;
+                  }
+                  role.code = code;
+                }
+                if (body.name !== undefined) role.name = String(body.name).trim();
+                role.updatedAt = now();
+                if (role.code !== oldCode) {
+                  users.forEach((u) => {
+                    u.roles = u.roles.map((c) => (c === oldCode ? role.code : c));
+                  });
+                }
+                sendJson(200, role);
+              } catch {
+                sendJson(400, { message: '无效请求体' });
+              }
+            });
+            return;
+          }
+          if (method === 'DELETE') {
+            roles = roles.filter((r) => r.id !== id);
+            users.forEach((u) => {
+              u.roles = u.roles.filter((c) => c !== role.code);
+            });
+            sendJson(200, { success: true });
+            return;
+          }
+        }
 
         // ---- 用户列表 ----
         if (method === 'GET' && url === '/admin/users') {
@@ -723,9 +792,9 @@ export default function devMock(): Plugin {
           return;
         }
 
-        // ---- 外协单位 ----
-        if (method === 'GET' && url === '/admin/contractors') {
-          sendJson(200, contractors);
+        // ---- 单位（甲方/乙方） ----
+        if (method === 'GET' && url === '/admin/companies') {
+          sendJson(200, companies);
           return;
         }
 
@@ -846,10 +915,10 @@ export default function devMock(): Plugin {
 
               const managerName = managerId ? users.find((u) => u.id === managerId)?.name ?? null : null;
               const contractedCompanyName = contractedCompanyId
-                ? contractors.find((c) => c.id === contractedCompanyId)?.name ?? null
+                ? companies.find((c) => c.id === contractedCompanyId)?.name ?? null
                 : null;
               const clientCompanyName = clientCompanyId
-                ? contractors.find((c) => c.id === clientCompanyId)?.name ?? null
+                ? companies.find((c) => c.id === clientCompanyId)?.name ?? null
                 : null;
               const contractName = contractId ? contracts.find((c) => c.id === contractId)?.name ?? null : null;
 
@@ -907,13 +976,13 @@ export default function devMock(): Plugin {
                 target.contractedCompanyId =
                   dto.contractedCompanyId != null ? Number(dto.contractedCompanyId) : null;
                 target.contractedCompanyName = target.contractedCompanyId
-                  ? contractors.find((c) => c.id === target.contractedCompanyId)?.name ?? null
+                  ? companies.find((c) => c.id === target.contractedCompanyId)?.name ?? null
                   : null;
               }
               if (dto.clientCompanyId !== undefined) {
                 target.clientCompanyId = dto.clientCompanyId != null ? Number(dto.clientCompanyId) : null;
                 target.clientCompanyName = target.clientCompanyId
-                  ? contractors.find((c) => c.id === target.clientCompanyId)?.name ?? null
+                  ? companies.find((c) => c.id === target.clientCompanyId)?.name ?? null
                   : null;
               }
               if (dto.contractId !== undefined) {
@@ -1098,9 +1167,9 @@ function handleProjectImport(buf: Buffer): {
 
       const managerName = managerId != null ? users.find((u) => u.id === managerId)?.name ?? null : null;
       const contractedCompanyName =
-        contractedCompanyId != null ? contractors.find((c) => c.id === contractedCompanyId)?.name ?? null : null;
+        contractedCompanyId != null ? companies.find((c) => c.id === contractedCompanyId)?.name ?? null : null;
       const clientCompanyName =
-        clientCompanyId != null ? contractors.find((c) => c.id === clientCompanyId)?.name ?? null : null;
+        clientCompanyId != null ? companies.find((c) => c.id === clientCompanyId)?.name ?? null : null;
       const contractName = contractId != null ? contracts.find((c) => c.id === contractId)?.name ?? null : null;
 
       if (id) {

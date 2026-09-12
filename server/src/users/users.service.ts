@@ -4,6 +4,16 @@ import { Repository } from 'typeorm';
 import { User, UserStatus } from './user.entity';
 import { UserRole } from '../domain/user-role.entity';
 
+/** 调试用「可模拟登录用户」列表项（不含密码等敏感字段）。 */
+export interface DevUserItem {
+  id: number;
+  name: string;
+  phone: string;
+  openid: string;
+  status: UserStatus;
+  roles: string[];
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -19,6 +29,10 @@ export class UsersService {
 
   findByUsername(username: string): Promise<User | null> {
     return this.usersRepository.findOne({ where: { username } });
+  }
+
+  findByPhone(phone: string): Promise<User | null> {
+    return this.usersRepository.findOne({ where: { phone } });
   }
 
   findById(id: number): Promise<User | null> {
@@ -48,6 +62,59 @@ export class UsersService {
       .getRawMany<{ code: string }>();
 
     return rows.map((r) => r.code);
+  }
+
+  /**
+   * 调试用：搜索可模拟登录的用户。
+   * keyword 为空返回前 limit 个；非空时匹配 姓名 / 手机号 / openid / 用户ID。
+   * 只返回必要的展示字段，且角色用一条 IN 查询批量取回（避免 N+1）。
+   */
+  async searchForDev(keyword: string, limit = 50): Promise<DevUserItem[]> {
+    const qb = this.usersRepository
+      .createQueryBuilder('u')
+      .select(['u.id', 'u.name', 'u.phone', 'u.openid', 'u.status'])
+      // 已激活的排前面：待激活/停用账号拿不到 token，铺满列表会挡住真能用的身份。
+      .addSelect("CASE WHEN u.status = 'ACTIVE' THEN 0 ELSE 1 END", 'status_rank')
+      .orderBy('status_rank', 'ASC')
+      .addOrderBy('u.id', 'ASC')
+      .take(limit);
+
+    const kw = keyword.trim();
+    if (kw) {
+      qb.where('u.name LIKE :kw OR u.phone LIKE :kw OR u.openid LIKE :kw', {
+        kw: `%${kw}%`,
+      });
+      if (/^\d+$/.test(kw)) {
+        qb.orWhere('u.id = :id', { id: Number(kw) });
+      }
+    }
+
+    const users = await qb.getMany();
+    const ids = users.map((u) => u.id);
+    const roleRows = ids.length
+      ? await this.userRolesRepository
+          .createQueryBuilder('ur')
+          .innerJoin('ur.role', 'role')
+          .select('ur.user_id', 'userId')
+          .addSelect('role.code', 'code')
+          .where('ur.user_id IN (:...ids)', { ids })
+          .getRawMany<{ userId: number; code: string }>()
+      : [];
+    const rolesByUser = new Map<number, string[]>();
+    for (const row of roleRows) {
+      const list = rolesByUser.get(Number(row.userId)) ?? [];
+      list.push(row.code);
+      rolesByUser.set(Number(row.userId), list);
+    }
+
+    return users.map((u) => ({
+      id: u.id,
+      name: u.name,
+      phone: u.phone,
+      openid: u.openid,
+      status: u.status,
+      roles: rolesByUser.get(u.id) ?? [],
+    }));
   }
 
   /** 判断用户是否具备某角色。 */

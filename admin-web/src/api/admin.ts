@@ -5,17 +5,25 @@ import type {
   ApprovalStep,
   ChatMessage,
   ConfigItem,
+  Company,
+  CompanySide,
   Contract,
-  Contractor,
-  ContractorSide,
   ContractType,
   GroupMember,
+  MachineryRequest,
+  FlowDefinition,
+  FlowDefinitionDetail,
+  FlowNodeType,
+  FlowSkipType,
   TaskSegment,
   Project,
   ProjectStatus,
   Role,
+  GenerateRangeResult,
+  ScheduledTaskItem,
   ScheduledTemplate,
   Signature,
+  UpcomingReminderResult,
   UserStatus,
   Task,
   TaskDetail,
@@ -55,6 +63,8 @@ export async function updateUser(
     phone?: string;
     status?: UserStatus;
     roles?: string[];
+    /** 传空串表示清空登录账号；不传表示不改动。 */
+    username?: string | null;
     password?: string;
   },
 ): Promise<AdminUser> {
@@ -69,33 +79,162 @@ export async function listRoles(): Promise<Role[]> {
   return data;
 }
 
-// ---------------------------------------------------------------- 外协单位
-
-export async function listContractors(): Promise<Contractor[]> {
-  const { data } = await client.get<Contractor[]>('/admin/contractors');
+export async function createRole(payload: { code: string; name: string }): Promise<Role> {
+  const { data } = await client.post<Role>('/admin/roles', payload);
   return data;
 }
 
-export async function createContractor(payload: {
+export async function updateRole(
+  id: number,
+  payload: { code?: string; name?: string },
+): Promise<Role> {
+  const { data } = await client.put<Role>(`/admin/roles/${id}`, payload);
+  return data;
+}
+
+export async function deleteRole(id: number): Promise<void> {
+  await client.delete(`/admin/roles/${id}`);
+}
+
+// ---------------------------------------------------------------- 单位（甲方/乙方）
+
+export async function listCompanies(): Promise<Company[]> {
+  const { data } = await client.get<Company[]>('/admin/companies');
+  return data;
+}
+
+export async function createCompany(payload: {
   name: string;
   contractNo?: string;
-  contact?: string;
-  side?: ContractorSide;
-}): Promise<Contractor> {
-  const { data } = await client.post<Contractor>('/admin/contractors', payload);
+  contactPerson?: string;
+  side?: CompanySide;
+}): Promise<Company> {
+  const { data } = await client.post<Company>('/admin/companies', payload);
   return data;
 }
 
-export async function updateContractor(
+export async function updateCompany(
   id: number,
-  payload: { name?: string; contractNo?: string; contact?: string; side?: ContractorSide },
-): Promise<Contractor> {
-  const { data } = await client.put<Contractor>(`/admin/contractors/${id}`, payload);
+  payload: { name?: string; contractNo?: string; contactPerson?: string; side?: CompanySide },
+): Promise<Company> {
+  const { data } = await client.put<Company>(`/admin/companies/${id}`, payload);
   return data;
 }
 
-export async function deleteContractor(id: number): Promise<void> {
-  await client.delete(`/admin/contractors/${id}`);
+export async function deleteCompany(id: number): Promise<void> {
+  await client.delete(`/admin/companies/${id}`);
+}
+
+// ---------------------------------------------------------------- 机械使用申请
+
+export interface MachineryRequestPayload {
+  projectId: number;
+  itemName: string;
+  plannedDate: string;
+  plannedDuration?: string;
+  vehicleModel: string;
+  vehicleType?: string;
+  purpose?: string;
+  hours: number;
+  remark?: string;
+}
+
+export async function listMachineryRequests(projectId?: number): Promise<MachineryRequest[]> {
+  const { data } = await client.get<MachineryRequest[]>('/admin/machinery-requests', {
+    params: { projectId },
+  });
+  return data;
+}
+
+export async function createMachineryRequest(
+  payload: MachineryRequestPayload,
+): Promise<MachineryRequest> {
+  const { data } = await client.post<MachineryRequest>('/admin/machinery-requests', payload);
+  return data;
+}
+
+export async function updateMachineryRequest(
+  id: number,
+  payload: MachineryRequestPayload,
+): Promise<MachineryRequest> {
+  const { data } = await client.put<MachineryRequest>(`/admin/machinery-requests/${id}`, payload);
+  return data;
+}
+
+export async function deleteMachineryRequest(id: number): Promise<void> {
+  await client.delete(`/admin/machinery-requests/${id}`);
+}
+
+// ---------------------------------------------------------------- 流程定义
+
+export interface FlowNodePayload {
+  nodeCode: string;
+  nodeName?: string | null;
+  nodeType?: FlowNodeType;
+  permissionFlag?: string | null;
+  seq?: number;
+  ext?: string | null;
+}
+
+export interface FlowSkipPayload {
+  nowNodeCode: string;
+  nextNodeCode: string;
+  skipType?: FlowSkipType;
+  skipCondition?: string | null;
+}
+
+export interface CreateFlowDefinitionPayload {
+  flowCode: string;
+  flowName: string;
+  version?: string;
+  isPublished?: boolean;
+  activityStatus?: boolean;
+}
+
+export interface UpdateFlowDefinitionPayload {
+  flowName?: string;
+  version?: string;
+  isPublished?: boolean;
+  activityStatus?: boolean;
+  nodes?: FlowNodePayload[];
+  skips?: FlowSkipPayload[];
+}
+
+export async function listFlowDefinitions(): Promise<FlowDefinition[]> {
+  const { data } = await client.get<FlowDefinition[]>('/admin/flow-definitions');
+  return data;
+}
+
+export async function getFlowDefinition(id: number): Promise<FlowDefinitionDetail> {
+  const { data } = await client.get<FlowDefinitionDetail>(`/admin/flow-definitions/${id}`);
+  return data;
+}
+
+export async function createFlowDefinition(
+  payload: CreateFlowDefinitionPayload,
+): Promise<FlowDefinition> {
+  const { data } = await client.post<FlowDefinition>('/admin/flow-definitions', payload);
+  return data;
+}
+
+export async function updateFlowDefinition(
+  id: number,
+  payload: UpdateFlowDefinitionPayload,
+): Promise<FlowDefinitionDetail> {
+  const { data } = await client.put<FlowDefinitionDetail>(
+    `/admin/flow-definitions/${id}`,
+    payload,
+  );
+  return data;
+}
+
+export async function publishFlowDefinition(id: number): Promise<FlowDefinition> {
+  const { data } = await client.post<FlowDefinition>(`/admin/flow-definitions/${id}/publish`);
+  return data;
+}
+
+export async function deleteFlowDefinition(id: number): Promise<void> {
+  await client.delete(`/admin/flow-definitions/${id}`);
 }
 
 // ---------------------------------------------------------------- 合同
@@ -263,6 +402,7 @@ export async function listTasks(params: {
   groupId?: number;
   type?: TaskType;
   status?: TaskStatus;
+  isFree?: boolean;
   orderNo?: string;
 }): Promise<Task[]> {
   const { data } = await client.get<Task[]>('/admin/tasks', { params });
@@ -290,9 +430,14 @@ export async function downloadPdfUrl(id: number): Promise<string> {
 
 // ---------------------------------------------------------------- 定时模板
 
-export async function listTemplates(projectId: number): Promise<ScheduledTemplate[]> {
+/**
+ * 列出定时模板。
+ * - 不传 projectId：列出全部项目的所有模板（管理后台"全选"视图）
+ * - 传 projectId：仅列出该项目的模板
+ */
+export async function listTemplates(projectId?: number): Promise<ScheduledTemplate[]> {
   const { data } = await client.get<ScheduledTemplate[]>('/schedule/templates', {
-    params: { projectId },
+    params: projectId !== undefined ? { projectId } : {},
   });
   return data;
 }
@@ -302,6 +447,12 @@ export async function createTemplate(payload: {
   groupId?: number;
   name: string;
   cycle: string;
+  /** 开始时间（ISO 8601 本地时间串）；null 表示未开始。 */
+  startAt?: string | null;
+  /** 完成时间（ISO 8601 本地时间串）；null 表示未完成。 */
+  completedAt?: string | null;
+  /** 开工前提醒的提前天数（默认 7 天）。 */
+  notifyLeadDays?: number;
   payload?: Record<string, unknown>;
   enabled?: boolean;
 }): Promise<ScheduledTemplate> {
@@ -319,8 +470,77 @@ export async function generateManualTask(payload: {
   return data;
 }
 
+export async function updateTemplate(
+  id: number,
+  payload: {
+    name?: string;
+    cycle?: string;
+    /** 开始时间（ISO 8601 本地时间串）；null 表示清空。 */
+    startAt?: string | null;
+    /** 完成时间（ISO 8601 本地时间串）；null 表示清空。 */
+    completedAt?: string | null;
+    /** 开工前提醒的提前天数（默认 7 天）。 */
+    notifyLeadDays?: number;
+    groupId?: number;
+    payload?: Record<string, unknown>;
+    enabled?: boolean;
+  },
+): Promise<ScheduledTemplate> {
+  const { data } = await client.patch<ScheduledTemplate>(`/schedule/templates/${id}`, payload);
+  return data;
+}
+
+export async function deleteTemplate(id: number): Promise<void> {
+  await client.delete(`/schedule/templates/${id}`);
+}
+
+/** 从指定模板生成单个定时工单（需指定生成时间 at）。 */
+export async function generateTemplateNow(id: number, at: string): Promise<Task> {
+  const { data } = await client.post<Task>(`/schedule/templates/${id}/generate`, { at });
+  return data;
+}
+
+/**
+ * 按模板批量生成定时工单：生成 from → until 区间内按周期推出的每一期，
+ * 并为每期写入开工前提醒（提前 notifyLeadDays 天）。重复提交按计划开工时间幂等跳过。
+ */
+export async function generateTemplateRange(
+  id: number,
+  payload: { from: string; until: string; notifyLeadDays?: number },
+): Promise<GenerateRangeResult> {
+  const { data } = await client.post<GenerateRangeResult>(
+    `/schedule/templates/${id}/generate-range`,
+    payload,
+  );
+  return data;
+}
+
+/** 手动触发定时工单开工前提醒（默认每天 09:00 自动执行）。 */
+export async function runUpcomingReminders(): Promise<UpcomingReminderResult[]> {
+  const { data } = await client.post<UpcomingReminderResult[]>('/schedule/run/upcoming-reminders');
+  return data;
+}
+
+/**
+ * 列出定时工单全景：已生成的②任务单 + 按模板周期推算的计划生成。
+ * - 不传 projectId：列出全部项目的定时工单
+ * - 传 projectId：仅列出该项目的定时工单
+ */
+export async function listScheduledTasks(projectId?: number): Promise<ScheduledTaskItem[]> {
+  const { data } = await client.get<ScheduledTaskItem[]>('/schedule/tasks', {
+    params: projectId !== undefined ? { projectId } : {},
+  });
+  return data;
+}
+
 export async function confirmTask(id: number): Promise<Task> {
   const { data } = await client.post<Task>(`/schedule/tasks/${id}/confirm`);
+  return data;
+}
+
+/** 立即触发定时工单生成：扫描所有启用的模板，按周期到期生成。返回本次新生成的工单列表。 */
+export async function runGenerateNow(): Promise<Task[]> {
+  const { data } = await client.post<Task[]>('/schedule/run/generate');
   return data;
 }
 
@@ -339,6 +559,19 @@ export async function searchMessages(
   return data;
 }
 
+/**
+ * 拉取群聊天记录（倒序，最新在前）。
+ * - 不传 before：最近 limit 条；
+ * - 传 before：id < before 的更早 limit 条（向上翻页）。
+ */
+export async function listGroupMessages(
+  groupId: number,
+  params: { before?: number; limit?: number } = {},
+): Promise<ChatMessage[]> {
+  const { data } = await client.get<ChatMessage[]>(`/chat/groups/${groupId}/messages`, { params });
+  return data;
+}
+
 // 复用导出类型（避免页面重复 import）。
 export type {
   AdminUser,
@@ -346,15 +579,17 @@ export type {
   ApprovalStep,
   ChatMessage,
   ConfigItem,
+  Company,
+  CompanySide,
   Contract,
-  Contractor,
-  ContractorSide,
   ContractType,
   GroupMember,
+  MachineryRequest,
   TaskSegment,
   Project,
   ProjectStatus,
   Role,
+  ScheduledTaskItem,
   ScheduledTemplate,
   Signature,
   Task,

@@ -1,0 +1,82 @@
+.page {
+  padding: 20rpx 0;
+}
+
+.notice {
+  margin: 0 24rpx 16rpx;
+  padding: 20rpx 24rpx;
+  background: #fff7e6;
+  color: #a16207;
+  font-size: 24rpx;
+  line-height: 1.6;
+  border-radius: 16rpx;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  margin: 0 24rpx 16rpx;
+}
+.search-input {
+  flex: 1;
+  height: 72rpx;
+  padding: 0 24rpx;
+  background: #fff;
+  border-radius: 36rpx;
+  font-size: 28rpx;
+}
+.search-btn {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  padding: 0 28rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+  font-size: 26rpx;
+  color: #fff;
+  background: #3b82f6;
+  border-radius: 36rpx;
+}
+
+.tip {
+  text-align: center;
+  color: #8a8f99;
+  padding: 80rpx 0;
+}
+.tip.error {
+  color: #ef4444;
+}
+
+.user-item {
+  padding: 24rpx 28rpx;
+  background: #fff;
+  margin: 0 24rpx 16rpx;
+  border-radius: 16rpx;
+}
+.user-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.user-name {
+  font-size: 30rpx;
+  font-weight: 600;
+}
+.user-tag {
+  flex-shrink: 0;
+  font-size: 22rpx;
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+}
+.user-tag.ok {
+  background: #e8f5e9;
+  color: #16a34a;
+}
+.user-tag.off {
+  background: #fdeaea;
+  color: #ef4444;
+}
+.user-sub {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #8a8f99;
+}

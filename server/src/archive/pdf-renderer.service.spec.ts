@@ -21,7 +21,7 @@ describe('PdfRendererService', () => {
     plannedStartAt: new Date('2026-08-22T10:00:00'),
     siteLocation: '一号车间',
     contractNo: 'C-001',
-    contractorName: '外协单位A',
+    companyName: '外协单位A',
     settlementMethod: '综合计价法',
     taskContent: '设备检修与零部件更换',
     amountEstimate: '10000.00',

@@ -1,10 +1,10 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import devMock from './mock/dev-mock';
 
 // PC 管理后台 dev 配置。生产由静态服务器托管（同域反向代理 /api 到后端）。
+// 不使用 mock 数据：全部请求走 proxy 到真实后端（MySQL 真实数据）。
 export default defineConfig({
-  plugins: [react(), devMock()],
+  plugins: [react()],
   server: {
     port: 5173,
     proxy: {

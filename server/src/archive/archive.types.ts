@@ -52,7 +52,7 @@ export interface ArchiveData {
     plannedStartAt: Date | null;
     siteLocation: string;
     contractNo: string;
-    contractorName: string;
+    companyName: string;
     settlementMethod: string;
     taskContent: string | null;
     amountEstimate: string | null;

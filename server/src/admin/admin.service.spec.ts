@@ -6,13 +6,14 @@ import { User, UserStatus } from '../users/user.entity';
 import { Role } from '../domain/role.entity';
 import { UserRole } from '../domain/user-role.entity';
 import { Project } from '../domain/project.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { Contract } from '../domain/contract.entity';
 import { ContractAttachment } from '../domain/contract-attachment.entity';
 import { StorageService } from '../chat/storage.service';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Config } from '../domain/config.entity';
+import { MachineryRequest } from '../domain/machinery-request.entity';
 import { Task } from '../domain/task.entity';
 import { Position } from '../domain/position.entity';
 import { Department } from '../domain/department.entity';
@@ -29,10 +30,17 @@ describe('AdminService', () => {
     save: jest.fn(),
   };
   const projectsRepo = { find: jest.fn(), create: jest.fn(), save: jest.fn(), findOne: jest.fn(), remove: jest.fn() };
-  const contractorsRepo = { find: jest.fn(), create: jest.fn(), save: jest.fn(), findOne: jest.fn(), remove: jest.fn() };
+  const companiesRepo = { find: jest.fn(), create: jest.fn(), save: jest.fn(), findOne: jest.fn(), remove: jest.fn() };
   const groupsRepo = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
   const membersRepo = { find: jest.fn(), findOne: jest.fn(), create: jest.fn(), save: jest.fn(), remove: jest.fn() };
   const configsRepo = { find: jest.fn(), findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
+  const machineryRequestsRepo = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+    create: jest.fn(),
+    save: jest.fn(),
+    remove: jest.fn(),
+  };
   const tasksRepo = { createQueryBuilder: jest.fn() };
   const positionsRepo = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
   const departmentsRepo = { findOne: jest.fn(), create: jest.fn(), save: jest.fn() };
@@ -66,13 +74,14 @@ describe('AdminService', () => {
         { provide: getRepositoryToken(Role), useValue: rolesRepo },
         { provide: getRepositoryToken(UserRole), useValue: userRolesRepo },
         { provide: getRepositoryToken(Project), useValue: projectsRepo },
-        { provide: getRepositoryToken(Contractor), useValue: contractorsRepo },
+        { provide: getRepositoryToken(Company), useValue: companiesRepo },
         { provide: getRepositoryToken(Contract), useValue: contractsRepo },
         { provide: getRepositoryToken(ContractAttachment), useValue: contractAttachmentsRepo },
         { provide: StorageService, useValue: storageService },
         { provide: getRepositoryToken(ChatGroup), useValue: groupsRepo },
         { provide: getRepositoryToken(GroupMember), useValue: membersRepo },
         { provide: getRepositoryToken(Config), useValue: configsRepo },
+        { provide: getRepositoryToken(MachineryRequest), useValue: machineryRequestsRepo },
         { provide: getRepositoryToken(Task), useValue: tasksRepo },
         { provide: getRepositoryToken(Position), useValue: positionsRepo },
         { provide: getRepositoryToken(Department), useValue: departmentsRepo },
@@ -144,6 +153,86 @@ describe('AdminService', () => {
       await expect(
         service.createUser({ name: '张三', username: 'zhangsan', password: 'x', roles: ['BAD_ROLE'] }),
       ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('updateUser', () => {
+    /** 按 where 条件路由 findOne（id 查用户 / username 查重），避免依赖调用顺序。 */
+    function routeUser(user: Record<string, unknown>, byUsername: Record<string, unknown> = {}) {
+      usersRepo.findOne.mockImplementation(async ({ where }: any) => {
+        if (where.id != null) return user;
+        if (where.username != null) return byUsername[where.username] ?? null;
+        return null;
+      });
+    }
+
+    it('同时填写登录账号与密码：账号生效且密码写入（回归：此前账号被忽略导致必报错）', async () => {
+      const user: any = {
+        id: 7,
+        openid: 'wx-7',
+        name: '杜新良',
+        phone: '',
+        username: null,
+        passwordHash: null,
+        status: UserStatus.ACTIVE,
+      };
+      routeUser(user);
+      usersRepo.save.mockImplementation(async (v) => v);
+      mockRoleQuery([]);
+
+      const result = await service.updateUser(7, { username: 'duxinlang', password: 'admin123' });
+
+      expect(user.username).toBe('duxinlang');
+      expect(user.passwordHash).toContain(':'); // scrypt 哈希格式 salt:hash
+      expect(result.username).toBe('duxinlang');
+    });
+
+    it('登录账号已被他人占用时抛冲突', async () => {
+      const user: any = { id: 7, username: null, passwordHash: null, status: UserStatus.ACTIVE };
+      routeUser(user, { duxinlang: { id: 8, username: 'duxinlang' } });
+
+      await expect(
+        service.updateUser(7, { username: 'duxinlang', password: 'admin123' }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('未填账号仍设置密码时报错（原有防护保持）', async () => {
+      const user: any = { id: 7, username: null, passwordHash: null, status: UserStatus.ACTIVE };
+      routeUser(user);
+
+      await expect(service.updateUser(7, { password: 'admin123' })).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('清空账号但仍有密码时报错，避免留下无法登录的孤儿密码', async () => {
+      const user: any = { id: 7, username: 'duxinlang', passwordHash: 'salt:hash' };
+      routeUser(user);
+
+      await expect(service.updateUser(7, { username: '' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('无密码时清空账号：账号置空且不改动其他字段', async () => {
+      const user: any = { id: 7, username: 'duxinlang', passwordHash: null, status: UserStatus.ACTIVE };
+      routeUser(user);
+      usersRepo.save.mockImplementation(async (v) => v);
+      mockRoleQuery([]);
+
+      const result = await service.updateUser(7, { username: '' });
+
+      expect(user.username).toBeNull();
+      expect(result.username).toBeNull();
+    });
+
+    it('未传 username 时不改动已有账号', async () => {
+      const user: any = { id: 7, username: 'duxinlang', passwordHash: 'salt:hash', status: UserStatus.ACTIVE };
+      routeUser(user);
+      usersRepo.save.mockImplementation(async (v) => v);
+      mockRoleQuery([]);
+
+      await service.updateUser(7, { name: '杜新良' });
+
+      expect(user.username).toBe('duxinlang');
     });
   });
 

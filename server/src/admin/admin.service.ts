@@ -13,13 +13,14 @@ import { UserRole } from '../domain/user-role.entity';
 import { Position } from '../domain/position.entity';
 import { Department } from '../domain/department.entity';
 import { Project, ProjectStatus } from '../domain/project.entity';
-import { Contractor, ContractorSide } from '../domain/contractor.entity';
+import { Company, CompanySide } from '../domain/company.entity';
 import { Contract, ContractType } from '../domain/contract.entity';
 import { ContractAttachment } from '../domain/contract-attachment.entity';
 import { StorageService } from '../chat/storage.service';
 import { ChatGroup } from '../domain/chat-group.entity';
 import { GroupMember } from '../domain/group-member.entity';
 import { Config } from '../domain/config.entity';
+import { MachineryRequest } from '../domain/machinery-request.entity';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
 import { hashPassword } from '../common/password';
 import { ContractItem } from './admin.dto';
@@ -93,6 +94,10 @@ export interface ProjectItem extends Project {
   contractedCompanyName: string | null;
   clientCompanyName: string | null;
   contractName: string | null;
+  /** 关联合同的合同编号（定时工单等按项目继承合同信息时使用）。 */
+  contractNo: string | null;
+  /** 该项目下的工单数量（仅列表接口返回）。 */
+  taskCount?: number;
 }
 
 /**
@@ -111,8 +116,8 @@ export class AdminService {
     private readonly userRolesRepository: Repository<UserRole>,
     @InjectRepository(Project)
     private readonly projectsRepository: Repository<Project>,
-    @InjectRepository(Contractor)
-    private readonly contractorsRepository: Repository<Contractor>,
+    @InjectRepository(Company)
+    private readonly companiesRepository: Repository<Company>,
     @InjectRepository(Contract)
     private readonly contractsRepository: Repository<Contract>,
     @InjectRepository(ChatGroup)
@@ -121,6 +126,8 @@ export class AdminService {
     private readonly membersRepository: Repository<GroupMember>,
     @InjectRepository(Config)
     private readonly configsRepository: Repository<Config>,
+    @InjectRepository(MachineryRequest)
+    private readonly machineryRequestsRepository: Repository<MachineryRequest>,
     @InjectRepository(Task)
     private readonly tasksRepository: Repository<Task>,
     @InjectRepository(Position)
@@ -241,6 +248,7 @@ export class AdminService {
       departmentName?: string | null;
       status?: UserStatus;
       roles?: string[];
+      username?: string | null;
       password?: string;
     },
   ): Promise<AdminUser> {
@@ -253,6 +261,25 @@ export class AdminService {
     if (dto.sex !== undefined) user.sex = dto.sex;
     if (dto.birthday !== undefined) user.birthday = dto.birthday;
     if (dto.status != null) user.status = dto.status;
+
+    // 登录账号：非空 → 设置/修改（需唯一）；空串 → 清空；undefined/null → 不改动。
+    // 必须先于密码处理，否则本次新填的账号不会参与「设置密码前需先设置登录账号」校验。
+    if (dto.username !== undefined && dto.username !== null) {
+      const trimmed = dto.username.trim();
+      if (trimmed) {
+        const existing = await this.usersRepository.findOne({ where: { username: trimmed } });
+        if (existing && existing.id !== id) {
+          throw new ConflictException('登录账号已存在');
+        }
+        user.username = trimmed;
+      } else if (user.passwordHash) {
+        // 清空账号却保留密码会留下无法登录的「孤儿密码」，与下面的校验对称拦截。
+        throw new BadRequestException('请先清空登录密码再删除登录账号');
+      } else {
+        user.username = null;
+      }
+    }
+
     if (dto.password) {
       if (!user.username) {
         throw new BadRequestException('设置密码前需先设置登录账号');
@@ -300,47 +327,178 @@ export class AdminService {
 
   // ---------------------------------------------------------------- 角色
 
-  /** 角色列表（只读，系统预置）。 */
+  /** 角色列表。 */
   listRoles(): Promise<Role[]> {
     return this.rolesRepository.find({ order: { id: 'ASC' } });
   }
 
+  /** 新增角色（编码转大写并去重校验）。 */
+  async createRole(dto: { code: string; name: string }): Promise<Role> {
+    const code = this.normalizeRoleCode(dto.code);
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('角色名称不能为空');
+
+    const exists = await this.rolesRepository.findOne({ where: { code } });
+    if (exists) throw new ConflictException(`角色编码 ${code} 已存在`);
+
+    return this.rolesRepository.save(this.rolesRepository.create({ code, name }));
+  }
+
+  /** 修改角色（名称/编码）。改编码后已授权的用户-角色关系自动跟随，无需重新分配。 */
+  async updateRole(id: number, dto: { code?: string; name?: string }): Promise<Role> {
+    const role = await this.mustGetRole(id);
+
+    if (dto.code !== undefined) {
+      const code = this.normalizeRoleCode(dto.code);
+      const duplicate = await this.rolesRepository.findOne({ where: { code } });
+      if (duplicate && duplicate.id !== id) {
+        throw new ConflictException(`角色编码 ${code} 已存在`);
+      }
+      role.code = code;
+    }
+    if (dto.name !== undefined) {
+      const name = dto.name.trim();
+      if (!name) throw new BadRequestException('角色名称不能为空');
+      role.name = name;
+    }
+
+    return this.rolesRepository.save(role);
+  }
+
+  /** 删除角色（同时解除该角色下所有人员的授权关联）。 */
+  async deleteRole(id: number): Promise<void> {
+    const role = await this.mustGetRole(id);
+    await this.userRolesRepository.delete({ roleId: id });
+    await this.rolesRepository.remove(role);
+  }
+
+  private normalizeRoleCode(code: string): string {
+    const normalized = code.trim().toUpperCase();
+    if (!/^[A-Z0-9_]+$/.test(normalized)) {
+      throw new BadRequestException('角色编码只能包含字母、数字和下划线');
+    }
+    return normalized;
+  }
+
   // ---------------------------------------------------------------- 外协单位
 
-  listContractors(): Promise<Contractor[]> {
-    return this.contractorsRepository.find({ order: { id: 'DESC' } });
+  listCompanies(): Promise<Company[]> {
+    return this.companiesRepository.find({ order: { id: 'DESC' } });
   }
 
-  async createContractor(dto: {
+  async createCompany(dto: {
     name: string;
     contractNo?: string;
-    contact?: string;
-    side?: ContractorSide;
-  }): Promise<Contractor> {
-    const contractor = this.contractorsRepository.create({
+    contactPerson?: string;
+    side?: CompanySide;
+  }): Promise<Company> {
+    const company = this.companiesRepository.create({
       name: dto.name,
       contractNo: dto.contractNo ?? '',
-      contact: dto.contact ?? '',
-      side: dto.side ?? ContractorSide.PARTY_B,
+      contactPerson: dto.contactPerson ?? '',
+      side: dto.side ?? CompanySide.PARTY_B,
     });
-    return this.contractorsRepository.save(contractor);
+    return this.companiesRepository.save(company);
   }
 
-  async updateContractor(
+  async updateCompany(
     id: number,
-    dto: { name?: string; contractNo?: string; contact?: string; side?: ContractorSide },
-  ): Promise<Contractor> {
-    const contractor = await this.mustGetContractor(id);
-    if (dto.name != null) contractor.name = dto.name;
-    if (dto.contractNo != null) contractor.contractNo = dto.contractNo;
-    if (dto.contact != null) contractor.contact = dto.contact;
-    if (dto.side != null) contractor.side = dto.side;
-    return this.contractorsRepository.save(contractor);
+    dto: {
+      name?: string;
+      contractNo?: string;
+      contactPerson?: string;
+      side?: CompanySide;
+    },
+  ): Promise<Company> {
+    const company = await this.mustGetCompany(id);
+    if (dto.name != null) company.name = dto.name;
+    if (dto.contractNo != null) company.contractNo = dto.contractNo;
+    if (dto.contactPerson != null) company.contactPerson = dto.contactPerson;
+    if (dto.side != null) company.side = dto.side;
+    return this.companiesRepository.save(company);
   }
 
-  async deleteContractor(id: number): Promise<void> {
-    const contractor = await this.mustGetContractor(id);
-    await this.contractorsRepository.remove(contractor);
+  async deleteCompany(id: number): Promise<void> {
+    const company = await this.mustGetCompany(id);
+    await this.companiesRepository.remove(company);
+  }
+
+  // ---------------------------------------------------------------- 机械使用申请
+
+  /** 机械使用申请台账（可按项目过滤），按计划使用时间倒序。 */
+  listMachineryRequests(projectId?: number): Promise<MachineryRequest[]> {
+    return this.machineryRequestsRepository.find({
+      where: projectId ? { projectId } : {},
+      order: { plannedDate: 'DESC', id: 'DESC' },
+    });
+  }
+
+  async createMachineryRequest(dto: {
+    projectId: number;
+    itemName: string;
+    plannedDate: string;
+    plannedDuration?: string;
+    vehicleModel: string;
+    vehicleType?: string;
+    purpose?: string;
+    hours: number;
+    remark?: string;
+  }): Promise<MachineryRequest> {
+    const project = await this.projectsRepository.findOne({
+      where: { id: dto.projectId },
+    });
+    if (!project) throw new BadRequestException(`项目不存在：ID ${dto.projectId}`);
+    return this.machineryRequestsRepository.save(
+      this.machineryRequestsRepository.create({
+        projectId: dto.projectId,
+        itemName: dto.itemName,
+        plannedDate: dto.plannedDate,
+        plannedDuration: dto.plannedDuration ?? '',
+        vehicleModel: dto.vehicleModel,
+        vehicleType: dto.vehicleType ?? '',
+        purpose: dto.purpose ?? '',
+        hours: dto.hours,
+        remark: dto.remark ?? null,
+      }),
+    );
+  }
+
+  async updateMachineryRequest(
+    id: number,
+    dto: {
+      projectId?: number;
+      itemName?: string;
+      plannedDate?: string;
+      plannedDuration?: string;
+      vehicleModel?: string;
+      vehicleType?: string;
+      purpose?: string;
+      hours?: number;
+      remark?: string | null;
+    },
+  ): Promise<MachineryRequest> {
+    const row = await this.mustGetMachineryRequest(id);
+    if (dto.projectId != null && dto.projectId !== row.projectId) {
+      const project = await this.projectsRepository.findOne({
+        where: { id: dto.projectId },
+      });
+      if (!project) throw new BadRequestException(`项目不存在：ID ${dto.projectId}`);
+      row.projectId = dto.projectId;
+    }
+    if (dto.itemName != null) row.itemName = dto.itemName;
+    if (dto.plannedDate != null) row.plannedDate = dto.plannedDate;
+    if (dto.plannedDuration != null) row.plannedDuration = dto.plannedDuration;
+    if (dto.vehicleModel != null) row.vehicleModel = dto.vehicleModel;
+    if (dto.vehicleType != null) row.vehicleType = dto.vehicleType;
+    if (dto.purpose != null) row.purpose = dto.purpose;
+    if (dto.hours != null) row.hours = dto.hours;
+    if (dto.remark !== undefined) row.remark = dto.remark;
+    return this.machineryRequestsRepository.save(row);
+  }
+
+  async deleteMachineryRequest(id: number): Promise<void> {
+    const row = await this.mustGetMachineryRequest(id);
+    await this.machineryRequestsRepository.remove(row);
   }
 
   // ---------------------------------------------------------------- 合同
@@ -486,12 +644,13 @@ export class AdminService {
 
   // ---------------------------------------------------------------- 项目
 
-  /** 项目列表（含群 id 与经办人/甲乙公司名称）。 */
+  /** 项目列表（含群 id、经办人/甲乙公司名称与工单数量）。 */
   async listProjects(): Promise<ProjectItem[]> {
     const projects = await this.projectsRepository.find({ order: { id: 'DESC' } });
+    const taskCounts = await this.countTasksByProject(projects.map((p) => p.id));
     const result: ProjectItem[] = [];
     for (const p of projects) {
-      result.push(await this.decorateProject(p));
+      result.push({ ...(await this.decorateProject(p)), taskCount: taskCounts[p.id] ?? 0 });
     }
     return result;
   }
@@ -580,25 +739,26 @@ export class AdminService {
     return this.decorateProject(saved);
   }
 
-  /** 补充群 id 与经办人/甲乙公司/合同名称，供列表与前端展示。 */
+  /** 补充群 id 与经办人/甲乙公司/合同名称与编号，供列表与前端展示。 */
   private async decorateProject(p: Project): Promise<ProjectItem> {
     const group = await this.groupsRepository.findOne({ where: { projectId: p.id } });
     let managerName: string | null = null;
     let contractedCompanyName: string | null = null;
     let clientCompanyName: string | null = null;
     let contractName: string | null = null;
+    let contractNo: string | null = null;
     if (p.managerId != null) {
       const u = await this.usersRepository.findOne({ where: { id: p.managerId } });
       managerName = u?.name ?? null;
     }
     if (p.contractedCompanyId != null) {
-      const c = await this.contractorsRepository.findOne({
+      const c = await this.companiesRepository.findOne({
         where: { id: p.contractedCompanyId },
       });
       contractedCompanyName = c?.name ?? null;
     }
     if (p.clientCompanyId != null) {
-      const c = await this.contractorsRepository.findOne({ where: { id: p.clientCompanyId } });
+      const c = await this.companiesRepository.findOne({ where: { id: p.clientCompanyId } });
       clientCompanyName = c?.name ?? null;
     }
     if (p.contractId != null) {
@@ -606,6 +766,7 @@ export class AdminService {
         where: { id: p.contractId },
       });
       contractName = contract?.name ?? null;
+      contractNo = contract?.contractNo ?? null;
     }
     return {
       ...p,
@@ -614,6 +775,7 @@ export class AdminService {
       contractedCompanyName,
       clientCompanyName,
       contractName,
+      contractNo,
     };
   }
 
@@ -629,13 +791,13 @@ export class AdminService {
       if (!u) throw new BadRequestException(`经办人不存在：ID ${dto.managerId}`);
     }
     if (dto.contractedCompanyId != null) {
-      const c = await this.contractorsRepository.findOne({
+      const c = await this.companiesRepository.findOne({
         where: { id: dto.contractedCompanyId },
       });
       if (!c) throw new BadRequestException(`乙方公司不存在：ID ${dto.contractedCompanyId}`);
     }
     if (dto.clientCompanyId != null) {
-      const c = await this.contractorsRepository.findOne({ where: { id: dto.clientCompanyId } });
+      const c = await this.companiesRepository.findOne({ where: { id: dto.clientCompanyId } });
       if (!c) throw new BadRequestException(`甲方公司不存在：ID ${dto.clientCompanyId}`);
     }
     if (dto.contractId != null) {
@@ -723,6 +885,7 @@ export class AdminService {
     groupId?: number;
     type?: TaskType;
     status?: TaskStatus;
+    isFree?: boolean;
     orderNo?: string;
   }): Promise<Task[]> {
     const qb = this.tasksRepository.createQueryBuilder('o');
@@ -730,9 +893,25 @@ export class AdminService {
     if (query.groupId) qb.andWhere('o.group_id = :groupId', { groupId: query.groupId });
     if (query.type != null) qb.andWhere('o.type = :type', { type: query.type });
     if (query.status) qb.andWhere('o.status = :status', { status: query.status });
+    if (query.isFree != null) qb.andWhere('o.is_free = :isFree', { isFree: query.isFree });
     if (query.orderNo) qb.andWhere('o.order_no LIKE :orderNo', { orderNo: `%${query.orderNo}%` });
     qb.orderBy('o.id', 'DESC');
     return qb.getMany();
+  }
+
+  /** 一次 group-by 统计各项目的工单数（避免逐项目查询）。 */
+  private async countTasksByProject(projectIds: number[]): Promise<Record<number, number>> {
+    if (projectIds.length === 0) return {};
+    const rows = await this.tasksRepository
+      .createQueryBuilder('o')
+      .select('o.project_id', 'projectId')
+      .addSelect('COUNT(*)', 'count')
+      .where('o.project_id IN (:...ids)', { ids: projectIds })
+      .groupBy('o.project_id')
+      .getRawMany<{ projectId: string; count: string }>();
+    const map: Record<number, number> = {};
+    for (const r of rows) map[Number(r.projectId)] = Number(r.count);
+    return map;
   }
 
   // ---------------------------------------------------------------- 内部工具
@@ -819,10 +998,22 @@ export class AdminService {
     return user;
   }
 
-  private async mustGetContractor(id: number): Promise<Contractor> {
-    const contractor = await this.contractorsRepository.findOne({ where: { id } });
-    if (!contractor) throw new NotFoundException('外协单位不存在');
-    return contractor;
+  private async mustGetRole(id: number): Promise<Role> {
+    const role = await this.rolesRepository.findOne({ where: { id } });
+    if (!role) throw new NotFoundException('角色不存在');
+    return role;
+  }
+
+  private async mustGetCompany(id: number): Promise<Company> {
+    const company = await this.companiesRepository.findOne({ where: { id } });
+    if (!company) throw new NotFoundException('单位不存在');
+    return company;
+  }
+
+  private async mustGetMachineryRequest(id: number): Promise<MachineryRequest> {
+    const row = await this.machineryRequestsRepository.findOne({ where: { id } });
+    if (!row) throw new NotFoundException('机械使用申请不存在');
+    return row;
   }
 
   private async mustGetContract(id: number): Promise<Contract> {

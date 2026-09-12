@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -17,7 +19,11 @@ import { NotificationService } from './notification.service';
 import {
   CreateTemplateDto,
   GenerateManualDto,
+  GenerateTemplateDto,
+  GenerateTemplateRangeDto,
+  ListScheduledTasksQueryDto,
   ListTemplatesQueryDto,
+  UpdateTemplateDto,
 } from './schedule.dto';
 
 /**
@@ -49,14 +55,69 @@ export class ScheduleController {
     return this.scheduleService.listTemplates(this.uid(req), query.projectId);
   }
 
-  /** 项目管理员手动生成免费工单（待班长确认）。 */
+  /** 更新定时模板（项目管理员）。 */
+  @Patch('templates/:id')
+  updateTemplate(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateTemplateDto,
+  ) {
+    return this.scheduleService.updateTemplate(this.uid(req), id, dto);
+  }
+
+  /** 删除定时模板（项目管理员）。 */
+  @Delete('templates/:id')
+  deleteTemplate(@Req() req: Request, @Param('id', ParseIntPipe) id: number) {
+    return this.scheduleService.deleteTemplate(this.uid(req), id);
+  }
+
+  /** 列出某项目的定时工单（已生成 + 按模板周期推算的计划生成）。 */
+  @Get('tasks')
+  listScheduledTasks(@Query() query: ListScheduledTasksQueryDto) {
+    return this.scheduleService.listScheduledTasks(query.projectId);
+  }
+
+  /** 从指定模板生成单个定时工单（项目管理员，可指定生成时间）。 */
+  @Post('templates/:id/generate')
+  generateTemplateNow(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GenerateTemplateDto,
+  ) {
+    return this.scheduleService.generateTemplateNow(this.uid(req), id, { at: dto.at });
+  }
+
+  /**
+   * 按模板批量生成定时工单（项目管理员）：
+   * 生成「开始时间 → 结束时间」区间内按周期推出的每一期，并为每期写入开工前提醒。
+   * 起止缺省取模板的开始/完成时间；重复提交按「模板 + 计划开工时间」幂等跳过。
+   */
+  @Post('templates/:id/generate-range')
+  generateTemplateRange(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: GenerateTemplateRangeDto,
+  ) {
+    return this.scheduleService.generateTemplateRange(this.uid(req), id, {
+      from: dto.from,
+      until: dto.until,
+      notifyLeadDays: dto.notifyLeadDays,
+    });
+  }
+
+  /** 项目管理员手动生成免费工单（待班长确认）。groupId 可选，指定则工单归属该群。 */
   @Post('tasks/manual')
   generateManual(@Req() req: Request, @Body() dto: GenerateManualDto) {
-    return this.scheduleService.generateManual(this.uid(req), dto.projectId, {
-      taskName: dto.taskName,
-      taskCategory: dto.taskCategory,
-      taskContent: dto.taskContent,
-    });
+    return this.scheduleService.generateManual(
+      this.uid(req),
+      dto.projectId ?? null,
+      {
+        taskName: dto.taskName,
+        taskCategory: dto.taskCategory,
+        taskContent: dto.taskContent,
+      },
+      dto.groupId,
+    );
   }
 
   /** 维修班长确认并正式派发（PENDING_CONFIRM → IN_PROGRESS）。 */
@@ -81,5 +142,11 @@ export class ScheduleController {
   @Post('run/summary')
   runSummary() {
     return this.notificationService.sendDailySummary(new Date());
+  }
+
+  /** 手动触发定时工单开工前提醒（默认每天 09:00 自动执行）。 */
+  @Post('run/upcoming-reminders')
+  runUpcomingReminders() {
+    return this.notificationService.sendUpcomingTaskReminders(new Date());
   }
 }

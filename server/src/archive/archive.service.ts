@@ -3,10 +3,13 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Task, TaskStatus, TaskType } from '../domain/task.entity';
 import { ApprovalStep } from '../domain/approval-step.entity';
+import { businessIdOf } from '../tasks/task-engine.service';
+import { FlowEngineService } from '../flow/flow-engine.service';
+import { NODE_TYPE } from '../flow/flow-node.entity';
 import { Signature } from '../domain/signature.entity';
 import { TaskSegment } from '../domain/task-segment.entity';
 import { Attachment, AttachmentKind } from '../domain/attachment.entity';
-import { Contractor } from '../domain/contractor.entity';
+import { Company } from '../domain/company.entity';
 import { Config } from '../domain/config.entity';
 import { User } from '../users/user.entity';
 import { StorageService } from '../chat/storage.service';
@@ -33,14 +36,15 @@ export class ArchiveService {
     private readonly segmentsRepository: Repository<TaskSegment>,
     @InjectRepository(Attachment)
     private readonly attachmentsRepository: Repository<Attachment>,
-    @InjectRepository(Contractor)
-    private readonly contractorsRepository: Repository<Contractor>,
+    @InjectRepository(Company)
+    private readonly companiesRepository: Repository<Company>,
     @InjectRepository(Config)
     private readonly configRepository: Repository<Config>,
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
     private readonly storageService: StorageService,
     private readonly renderer: PdfRendererService,
+    private readonly flowEngine: FlowEngineService,
   ) {}
 
   /**
@@ -89,8 +93,10 @@ export class ArchiveService {
     ]);
 
     // 用户姓名映射（签名人 / 审批人 / 段落作者）
+    const approvalRenders = await this.buildApprovalRenders(task);
     const userIds = new Set<number>();
     for (const s of signatures) userIds.add(s.userId);
+    for (const ap of approvalRenders) if (ap.approverId) userIds.add(ap.approverId);
     for (const st of steps) if (st.assigneeId) userIds.add(st.assigneeId);
     for (const seg of segments) userIds.add(seg.authorId);
     const users = await this.usersRepository.findByIds([...userIds]);
@@ -106,12 +112,12 @@ export class ArchiveService {
       })),
     );
 
-    // 审批链渲染数据
-    const approvals = steps.map((st) => ({
-      role: st.stepRole,
-      name: st.assigneeId ? nameOf.get(st.assigneeId) ?? '' : '',
-      comment: st.comment,
-      actedAt: st.actedAt,
+    // 审批链渲染数据：改从流程引擎的历史任务映射，形状与渲染器期望完全一致。
+    const approvals = approvalRenders.map((ap) => ({
+      role: ap.role,
+      name: ap.approverId ? nameOf.get(ap.approverId) ?? '' : '',
+      comment: ap.comment,
+      actedAt: ap.actedAt,
     }));
 
     // 段落渲染数据
@@ -130,8 +136,8 @@ export class ArchiveService {
       })),
     );
 
-    const contractor = task.contractorId
-      ? await this.contractorsRepository.findOne({ where: { id: task.contractorId } })
+    const company = task.companyId
+      ? await this.companiesRepository.findOne({ where: { id: task.companyId } })
       : null;
 
     const belowThreshold = task.type === TaskType.APPROVAL
@@ -147,7 +153,7 @@ export class ArchiveService {
         plannedStartAt: task.plannedStartAt,
         siteLocation: task.siteLocation,
         contractNo: task.contractNo,
-        contractorName: contractor?.name ?? '',
+        companyName: company?.name ?? '',
         settlementMethod: task.settlementMethod,
         taskContent: task.taskContent,
         amountEstimate: task.amountEstimate,
@@ -167,6 +173,34 @@ export class ArchiveService {
       attachments: attachmentRenders,
       belowThreshold,
     };
+  }
+
+  /**
+   * 从流程引擎的历史任务映射出审批链渲染数据（单据①）。
+   *
+   * 节点取自定义快照的办理节点并按 seq 排序，与改造前 `approval_steps` 的顺序一致；
+   * 已办理的取办理人与意见，未办理的留空。渲染器看到的 `ApprovalRender[]` 形状不变。
+   * 无引擎实例时（历史工单 / 非审批单）返回空数组。
+   */
+  private async buildApprovalRenders(
+    task: Task,
+  ): Promise<Array<{ role: string; approverId: number | null; comment: string | null; actedAt: Date | null }>> {
+    if (task.type !== TaskType.APPROVAL) return [];
+    const view = await this.flowEngine.describe(businessIdOf(task.id));
+    if (!view) return [];
+
+    return view.snapshot.nodes
+      .filter((n) => n.nodeType === NODE_TYPE.MIDDLE)
+      .sort((a, b) => a.seq - b.seq)
+      .map((node) => {
+        const done = view.history.find((h) => h.nodeCode === node.nodeCode);
+        return {
+          role: node.permissionFlag ?? '',
+          approverId: done?.approverId ?? null,
+          comment: done?.message ?? null,
+          actedAt: done?.updatedAt ?? null,
+        };
+      });
   }
 
   /** 读取对象存储图片，失败返回 null（降级）。 */

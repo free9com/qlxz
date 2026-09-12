@@ -8,7 +8,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { User } from '../users/user.entity';
-import { Contractor } from './contractor.entity';
+import { Company } from './company.entity';
 import { Contract } from './contract.entity';
 
 /** 项目状态：规划 / 进行中 / 已完成 / 已暂停。 */
@@ -21,7 +21,7 @@ export enum ProjectStatus {
 
 /**
  * 项目。每项目一群（ChatGroup），工单归属发起时所在群（project_id）。
- * 甲方（client）/乙方外协（contracted）公司复用 contractors 表（side 区分甲方/乙方）。
+ * 甲方（client）/乙方外协（contracted）公司复用 companys 表（side 区分甲方/乙方）。
  */
 @Entity('projects', { comment: '项目表：工单与聊天群的业务归属单元' })
 export class Project {
@@ -80,7 +80,7 @@ export class Project {
     name: 'contracted_company_id',
     type: 'int',
     nullable: true,
-    comment: '乙方（外协）单位 ID，关联 contractors.id',
+    comment: '乙方（外协）单位 ID，关联 companys.id',
   })
   contractedCompanyId!: number | null;
 
@@ -89,7 +89,7 @@ export class Project {
     name: 'client_company_id',
     type: 'int',
     nullable: true,
-    comment: '甲方（业主）单位 ID，关联 contractors.id',
+    comment: '甲方（业主）单位 ID，关联 companys.id',
   })
   clientCompanyId!: number | null;
 
@@ -117,13 +117,13 @@ export class Project {
   @JoinColumn({ name: 'manager_id' })
   manager!: User | null;
 
-  @ManyToOne(() => Contractor, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => Company, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'contracted_company_id' })
-  contractedCompany!: Contractor | null;
+  contractedCompany!: Company | null;
 
-  @ManyToOne(() => Contractor, { nullable: true, onDelete: 'SET NULL' })
+  @ManyToOne(() => Company, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'client_company_id' })
-  clientCompany!: Contractor | null;
+  clientCompany!: Company | null;
 
   @ManyToOne(() => Contract, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'contract_id' })

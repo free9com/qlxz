@@ -12,6 +12,7 @@ import { ChatModule } from './chat/chat.module';
 import { ScheduleModule } from './schedule/schedule.module';
 import { ArchiveModule } from './archive/archive.module';
 import { AdminModule } from './admin/admin.module';
+import { OrgModule } from './org/org.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 
 @Module({
@@ -45,6 +46,7 @@ import { AllExceptionsFilter } from './common/all-exceptions.filter';
     ScheduleModule,
     ArchiveModule,
     AdminModule,
+    OrgModule,
   ],
   providers: [
     {
