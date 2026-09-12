@@ -364,7 +364,7 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
 - **未验证**：小程序端渲染需在微信开发者工具里目视确认（无法在此运行小程序）。若 `typeLabel` 那处原本其实能工作，改动后输出等价。
 
 ### 人工冒烟 · A 线全链路 + 催办 + 面板项（2026-09-12 完成）
-- 方式：临时给群 2 的几位用户补角色 + 把班长（338 金伟祥）拉进群 2，用 `POST /auth/dev-login` 分别扮演 5 个身份跑完整条 A 线。跑完已**完整还原**：权限、群成员、单据全部复原，DB 与冒烟前一致（`tasks` 仅剩 4 条原始 B 线单据，`flow_instances`/`flow_tasks`/`flow_his_tasks`/`signatures`/`task_segments` 全为 0）。改动前的两表备份留在 `backup/before-smoke-20260912-173102.sql`。
+- 方式：临时给群 2 的几位用户补角色 + 把班长（用户 338）拉进群 2，用 `POST /auth/dev-login` 分别扮演 5 个身份跑完整条 A 线。跑完已**完整还原**：权限、群成员、单据全部复原，DB 与冒烟前一致（`tasks` 仅剩 4 条原始 B 线单据，`flow_instances`/`flow_tasks`/`flow_his_tasks`/`signatures`/`task_segments` 全为 0）。改动前的两表备份留在 `backup/before-smoke-20260912-173102.sql`。
 - **通过项**：
   - ① 提交 → 详情 `steps` = 引擎投影的 4 个有序 PENDING 节点；四节点依次审批 → 已完成；`steps` 全部 APPROVED（**验证 T10-12 投影**）
   - ② 从 ① 承接「任务名称/类别/实施地点/合同编号」；③ 从 ②、④ 从 ③ 逐级承接（**验证继承链**）
@@ -377,7 +377,7 @@ Spec 已确认并固化：`docs/SPEC.md`（v1.0, 2026-08-16）。Tickets 已拆�
   - 位置：`TaskEngineService.signTask`。当 `(task_id, user_id)` 已有签名记录时，它只更新该行 `role` 后**直接 return，不调用 `advanceSigning`**；于是同一用户的第二次签署不推进引擎，只有**第一次**生效。
   - 连带：`completeSigning` 依据 `signatures.role` 判齐备，而那唯一一行的 `role` 会被后续签署**覆盖** → 报「缺少签署角色：X」。
   - 取证：以同一用户（360）连签 `CONTRACTOR_LEADER`/`OWNER_SITE_REP`/`SITE_LEADER` → `signatures` 只剩 1 行（`role=SITE_LEADER`），引擎停在 `sign_owner_site_rep`，`complete` 返回 400。
-  - **真实数据即会触发**：袁昊（360）同时持有 `OWNER_SITE_REP` + `SITE_LEADER`，而 ②③ 的签署方正是「外协负责人 + 业主现场代表 + 现场负责人」→ ②③ 会卡死。
+  - **真实数据即会触发**：用户 360 同时持有 `OWNER_SITE_REP` + `SITE_LEADER`，而 ②③ 的签署方正是「外协负责人 + 业主现场代表 + 现场负责人」→ ②③ 会卡死。
   - 附带：ticket 08 为此新增的 `SignInput.roles`（一次签署覆盖本人全部角色）此前**无人调用**——`SignTaskDto` 只有 `role`/`imageKey`，小程序 `api.signTask(id, role, key)` 也只传单个角色，该修法在 HTTP 层不可达。
 
 ### 签署按角色各存一行 · 修掉「一人兼多角色签不完」（2026-09-12 完成）

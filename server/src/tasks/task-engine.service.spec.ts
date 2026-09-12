@@ -354,7 +354,7 @@ describe('TaskEngineService', () => {
         role: ROLE_CODE.CONTRACTOR_LEADER,
         imageKey: 'img-20',
       });
-      // userId 30 兼任 业主代表 + 现场负责人（与真实数据里袁昊的情形一致）
+      // userId 30 兼任 业主代表 + 现场负责人（与真实数据里「一人兼两角色」的情形一致）
       await service.signTask(task.id, {
         operatorId: 30,
         role: ROLE_CODE.OWNER_SITE_REP,
